@@ -2,36 +2,27 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Host-side C11 verifier for drivers/soc/google/gxp/gxp-scratchpad-logic.h
-# and 4-cell DT overlay contract under ASan/UBSan and ThreadSanitizer.
+# and Malibu DT / overlay / binding contracts under ASan/UBSan and TSan.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GXP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-DTSO_FILE="$GXP_DIR/dts/gxp-direct-scratchpad.dtso"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 CC_BIN="${CC:-clang}"
+PYTHON_BIN="${PYTHON3:-python3}"
 
-echo "[0/2] Verifying 4-cell DT overlay contract..."
-if grep -Eq '^[[:space:]]*#(address|size)-cells[[:space:]]*=' "$DTSO_FILE"; then
-  echo "ERROR: $DTSO_FILE must not overwrite /reserved-memory cell widths" >&2
-  exit 1
+echo "[0/2] Verifying Malibu DT, GXP overlays, and binding contracts..."
+DT_ARGS=(--self-test)
+if [[ -n "${DTC:-}" ]]; then
+  DT_ARGS+=(--dtc "$DTC")
 fi
-REG_RE='reg[[:space:]]*=[[:space:]]*<0x0[[:space:]]+0xa1300000'
-REG_RE="${REG_RE}[[:space:]]+0x0[[:space:]]+0x00060000>;"
-if ! grep -Eq "$REG_RE" "$DTSO_FILE"; then
-  echo "ERROR: $DTSO_FILE missing 4-cell reg tuple" >&2
-  exit 1
+if [[ -n "${FDTOVERLAY:-}" ]]; then
+  DT_ARGS+=(--fdtoverlay "$FDTOVERLAY")
 fi
-if command -v dtc >/dev/null 2>&1; then
-  # Standalone dtc uses default 2+1 root cells so a 4-cell overlay reg warns.
-  dtc -I dts -O dtb -@ -o "$TMP_DIR/overlay.dtbo" "$DTSO_FILE" 2>"$TMP_DIR/dtc.err" || {
-    cat "$TMP_DIR/dtc.err" >&2
-    exit 1
-  }
-fi
+"$PYTHON_BIN" "$SCRIPT_DIR/validate_dt_contracts.py" "${DT_ARGS[@]}"
 
 cat > "$TMP_DIR/gxp_scratchpad_host_test.c" <<'EOF'
 #define _POSIX_C_SOURCE 200809L
