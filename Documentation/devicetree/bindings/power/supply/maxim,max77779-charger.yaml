@@ -10,19 +10,21 @@ maintainers:
   - W4HO <87742609+W4HO-ham@users.noreply.github.com>
 
 description:
-  The switching charger of the Maxim MAX77779 power management IC, on the
-  same I2C bus as its fuel gauge. It charges the battery from USB and
-  powers the system from it. The MAX77779's charger, fuel gauge and Type-C
-  controller answer at their own I2C addresses with their own register
-  maps, so each is described as its own I2C device rather than as a cell
-  of one multi-function device.
+  The switching charger of the Maxim MAX77779 power management IC, attached
+  over I2C or SPMI. It charges the battery from USB and powers the system
+  from it. The MAX77779's charger, fuel gauge and Type-C controller answer at
+  their own bus addresses with their own register maps, so each is described
+  as its own bus device rather than as a cell of one multi-function device.
 
 allOf:
   - $ref: power-supply.yaml#
 
 properties:
   compatible:
-    const: maxim,max77779-charger
+    enum:
+      - maxim,max77779-charger
+      - maxim,max77779-charger-spmi
+      - maxim,max77779chrg-spmi
 
   reg:
     maxItems: 1
@@ -31,6 +33,18 @@ properties:
     maxItems: 1
     description: The charger's interrupt, through the PMIC's interrupt
       controller.
+
+  maxim,pmic:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the sibling MAX77779 PMIC node on SPMI.
+
+  maxim,tcpc:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the sibling MAX77779 Type-C port controller node
+      used for overheat CC detach and shutdown VBUS isolation.
+
+  '#cooling-cells':
+    const: 2
 
 required:
   - compatible
@@ -47,6 +61,7 @@ examples:
         charger: charger@69 {
             compatible = "maxim,max77779-charger";
             reg = <0x69>;
+            #cooling-cells = <2>;
         };
 
         fuel-gauge@36 {

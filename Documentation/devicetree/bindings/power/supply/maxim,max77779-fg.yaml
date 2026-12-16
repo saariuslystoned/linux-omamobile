@@ -20,6 +20,7 @@ properties:
   compatible:
     enum:
       - maxim,max77779-fg
+      - maxim,max77779-fg-spmi
       - maxim,max77779fg-spmi
 
   reg:
@@ -33,6 +34,9 @@ properties:
     description: Resistance of the battery current sense resistor in micro-ohms.
     minimum: 100
     maximum: 100000
+
+  '#thermal-sensor-cells':
+    const: 0
 
 required:
   - compatible
