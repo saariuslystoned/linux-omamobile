@@ -26,6 +26,40 @@ static void laguna_put_gsa(void *data)
 		gsa_put_device(gsa);
 }
 
+static int laguna_cdev_get_max_state(struct thermal_cooling_device *cdev,
+				     unsigned long *state)
+{
+	*state = LAGUNA_COOLING_MAX_STATE;
+	return 0;
+}
+
+static int laguna_cdev_get_cur_state(struct thermal_cooling_device *cdev,
+				     unsigned long *state)
+{
+	struct edgetpu_laguna_dev *etdev = cdev->devdata;
+
+	*state = READ_ONCE(etdev->cooling_state);
+	return 0;
+}
+
+static int laguna_cdev_set_cur_state(struct thermal_cooling_device *cdev,
+				     unsigned long state)
+{
+	struct edgetpu_laguna_dev *etdev = cdev->devdata;
+
+	if (state > LAGUNA_COOLING_MAX_STATE)
+		return -EINVAL;
+
+	WRITE_ONCE(etdev->cooling_state, state);
+	return 0;
+}
+
+static const struct thermal_cooling_device_ops laguna_cooling_ops = {
+	.get_max_state = laguna_cdev_get_max_state,
+	.get_cur_state = laguna_cdev_get_cur_state,
+	.set_cur_state = laguna_cdev_set_cur_state,
+};
+
 static int laguna_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -106,6 +140,18 @@ static int laguna_probe(struct platform_device *pdev)
 	ret = edgetpu_laguna_fs_register(etdev);
 	if (ret)
 		goto err_pm;
+
+	if (IS_ENABLED(CONFIG_THERMAL_OF)) {
+		etdev->cdev = devm_thermal_of_cooling_device_register(dev, 0,
+								      "edgetpu-laguna",
+								      etdev,
+								      &laguna_cooling_ops);
+		if (IS_ERR(etdev->cdev)) {
+			dev_warn(dev, "EdgeTPU cooling registration failed: %ld\n",
+				 PTR_ERR(etdev->cdev));
+			etdev->cdev = NULL;
+		}
+	}
 
 	dev_info(dev, "Google Laguna EdgeTPU initialized (/dev/%s, mbox IRQs %d/%d)\n",
 		 etdev->mdev.name, etdev->mbox_irqs[0], etdev->mbox_irqs[1]);

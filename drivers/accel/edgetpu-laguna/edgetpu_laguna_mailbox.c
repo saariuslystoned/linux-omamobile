@@ -735,6 +735,8 @@ int edgetpu_laguna_ikv_submit(struct laguna_client *client,
 	struct laguna_vii_litebuf_cmd *ring;
 	struct laguna_ikv_inflight *inf;
 	unsigned long flags;
+	unsigned long cstate;
+	u32 credit_limit = LAGUNA_NUM_VII_CREDITS;
 	u32 head, tail, idx;
 	int ret;
 
@@ -750,8 +752,24 @@ int edgetpu_laguna_ikv_submit(struct laguna_client *client,
 	if (req->litebuf_size && !req->litebuf_address)
 		return -EINVAL;
 
+	cstate = READ_ONCE(etdev->cooling_state);
+	if (cstate > 0) {
+		static const u32 state_credits[LAGUNA_COOLING_MAX_STATE + 1] = {
+			LAGUNA_NUM_VII_CREDITS, 8, 4, 2, 1,
+		};
+		static const unsigned int state_delay_ms[LAGUNA_COOLING_MAX_STATE + 1] = {
+			0, 2, 5, 15, 50,
+		};
+
+		if (cstate > LAGUNA_COOLING_MAX_STATE)
+			cstate = LAGUNA_COOLING_MAX_STATE;
+		credit_limit = state_credits[cstate];
+		if (state_delay_ms[cstate])
+			msleep(state_delay_ms[cstate]);
+	}
+
 	spin_lock_irqsave(&client->resp_lock, flags);
-	if (client->inflight_count >= LAGUNA_NUM_VII_CREDITS) {
+	if (client->inflight_count >= credit_limit) {
 		spin_unlock_irqrestore(&client->resp_lock, flags);
 		return -EBUSY;
 	}
