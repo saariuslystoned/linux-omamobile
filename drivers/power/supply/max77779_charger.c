@@ -374,18 +374,33 @@ static int max77779_charger_set_tcpc_detach(struct max77779_charger *chg,
 		}
 		if (!ret)
 			chg->tcpc_detached = true;
-	} else if (chg->tcpc_detached) {
-		role_ctrl = chg->tcpc_role_saved ? chg->tcpc_saved_role_ctrl :
-						   MAX77779_TCPC_ROLE_SINK_RD;
-		ret = spmi_ext_register_write(tcpc, TCPC_ROLE_CTRL,
-					      &role_ctrl, 1);
-		if (!ret) {
-			cmd = TCPC_CMD_LOOK4CONNECTION;
-			ret = spmi_ext_register_write(tcpc, TCPC_COMMAND,
-						      &cmd, 1);
+	} else {
+		bool need_reattach = chg->tcpc_detached;
+
+		if (!need_reattach) {
+			u8 cur = 0;
+
+			if (!spmi_ext_register_read(tcpc, TCPC_ROLE_CTRL,
+						    &cur, 1) &&
+			    (cur & (TCPC_ROLE_CTRL_CC2 | TCPC_ROLE_CTRL_CC1)) ==
+			    MAX77779_TCPC_ROLE_OPEN)
+				need_reattach = true;
 		}
-		if (!ret)
-			chg->tcpc_detached = false;
+		if (need_reattach) {
+			role_ctrl = chg->tcpc_role_saved ?
+				chg->tcpc_saved_role_ctrl :
+				MAX77779_TCPC_ROLE_SINK_RD;
+			ret = spmi_ext_register_write(tcpc, TCPC_ROLE_CTRL,
+						      &role_ctrl, 1);
+			if (!ret) {
+				cmd = TCPC_CMD_LOOK4CONNECTION;
+				ret = spmi_ext_register_write(tcpc,
+							      TCPC_COMMAND,
+							      &cmd, 1);
+			}
+			if (!ret)
+				chg->tcpc_detached = false;
+		}
 	}
 
 	spmi_device_put(tcpc);
@@ -505,21 +520,28 @@ static int max77779_charger_apply_locked(struct max77779_charger *chg)
 			first_err = ret;
 
 		if (chg->effective_chgin_isolated) {
-			ret = max77779_chg_prot_write(chg, MAX77779_CHG_CNFG_12,
-						      MAX77779_CHGINSEL,
-						      MAX77779_CHGINSEL);
-			if (ret && !first_err)
-				first_err = ret;
+			int chgin_ret, tcpc_ret;
 
-			ret = max77779_charger_set_tcpc_detach(chg, false);
-			if (ret && !first_err)
-				first_err = ret;
+			chgin_ret = max77779_chg_prot_write(chg,
+							    MAX77779_CHG_CNFG_12,
+							    MAX77779_CHGINSEL,
+							    MAX77779_CHGINSEL);
+			if (chgin_ret && !first_err)
+				first_err = chgin_ret;
+
+			tcpc_ret = max77779_charger_set_tcpc_detach(chg, false);
+			if (tcpc_ret && !first_err)
+				first_err = tcpc_ret;
+
+			if (!chgin_ret && !tcpc_ret)
+				chg->effective_chgin_isolated = false;
 		}
 	}
 
 	chg->effective_state = eff_state;
 	chg->effective_inhibit = eff_inhibit;
-	chg->effective_chgin_isolated = eff_isolate;
+	if (eff_isolate)
+		chg->effective_chgin_isolated = true;
 	chg->effective_icl_ua = eff_icl_ua;
 	chg->effective_cc_ua = eff_cc_ua;
 	chg->effective_cv_mv = eff_cv_mv;
@@ -1249,7 +1271,7 @@ static int max77779_charger_probe_common(struct device *dev, struct regmap *map,
 {
 	struct power_supply_config cfg = {};
 	struct max77779_charger *chg;
-	unsigned int mode;
+	unsigned int mode, cnfg12;
 	int ret;
 
 	chg = devm_kzalloc(dev, sizeof(*chg), GFP_KERNEL);
@@ -1283,13 +1305,20 @@ static int max77779_charger_probe_common(struct device *dev, struct regmap *map,
 		return dev_err_probe(dev, ret, "failed to read the mode\n");
 
 	mode = FIELD_GET(MAX77779_MODE, mode);
-	if (mode == MAX77779_MODE_BUCK) {
-		chg->userspace_behaviour =
-			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
-		chg->userspace_psy_vote = MAX77779_CDEV_STATE_INHIBIT;
-	} else if (mode != MAX77779_MODE_CHG_BUCK) {
+	if (mode != MAX77779_MODE_CHG_BUCK && mode != MAX77779_MODE_BUCK)
 		dev_warn(dev, "found in mode %#x, not charging and buck\n", mode);
-	}
+
+	/*
+	 * Reconcile hardware input-switch state at probe so a warm reboot after
+	 * shutdown() (which latches MODE=BUCK and CHGINSEL=0) does not leave
+	 * CHGINSEL cleared or look like a persistent userspace inhibit once
+	 * thermal and battery guards pass.
+	 */
+	ret = regmap_read(chg->map, MAX77779_CHG_CNFG_12, &cnfg12);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to read CHG_CNFG_12\n");
+	if (!(cnfg12 & MAX77779_CHGINSEL))
+		chg->effective_chgin_isolated = true;
 
 	/*
 	 * Fail-closed initialization on SPMI platforms with USB-C thermistor
