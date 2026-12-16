@@ -473,15 +473,16 @@ config BATTERY_MAX77779
 
 config CHARGER_MAX77779
 	tristate "Maxim MAX77779 battery charger"
-	depends on I2C
+	depends on I2C || SPMI
 	depends on OF
-	select REGMAP_I2C
+	select REGMAP
+	select REGMAP_I2C if I2C
 	help
-	  Say Y or M here to report the state of the charger in the Maxim
-	  MAX77779 power management IC, found in the Google Pixel 9a, and
-	  to let userspace stop and restart charging. The charger keeps
-	  its own (OTP) charge current and voltage; the driver only reads
-	  them.
+	  Say Y or M here to support the switching charger in the Maxim
+	  MAX77779 power management IC over I2C or SPMI. Provides standard
+	  power_supply status, buck-only bypass charge inhibit, input and
+	  fast-charge current limits, JEITA temperature protection, thermal
+	  cooling states, and fail-closed USB-C overheat isolation.
 
 	  The module is named max77779_charger.
 

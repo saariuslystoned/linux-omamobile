@@ -207,7 +207,16 @@
 	status = "okay";
 };
 
+&max77779_charger {
+	status = "okay";
+};
+
+&max77779_tcpc {
+	status = "okay";
+};
+
 &max77779_fg {
+	power-supplies = <&max77779_charger>;
 	status = "okay";
 };
 

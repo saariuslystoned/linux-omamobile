@@ -544,4 +544,18 @@ config GOOGLE_LGA_TMU
 	  To compile this driver as a module, choose M here: the module
 	  will be called google_lga_tmu.
 
+config GOOGLE_LGA_NTC
+	tristate "Google Laguna (Tensor G5) CPM board NTC thermistor driver"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on GOOGLE_MBA_CPM_INTERFACE
+	depends on THERMAL_OF
+	help
+	  Enable support for the eight board NTC thermistor channels (0..7)
+	  on Google Tensor G5 (Laguna) platforms, including battery, charger,
+	  display, SoC skin, and USB-C connector thermistors sampled by the
+	  Central Power Manager (CPM) firmware over the CPM mailbox interface.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called google_lga_ntc.
+
 endif

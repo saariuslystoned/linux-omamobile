@@ -24,6 +24,7 @@
 #include <linux/mutex.h>
 #include <linux/sizes.h>
 #include <linux/spinlock.h>
+#include <linux/thermal.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
 
@@ -40,6 +41,7 @@ struct sg_table;
 #define LAGUNA_NUM_PASIDS		16
 #define LAGUNA_NUM_VCIDS		16
 #define LAGUNA_NUM_VII_CREDITS		16
+#define LAGUNA_COOLING_MAX_STATE	4
 
 #define LAGUNA_IFACE_VER_MAJOR		1
 #define LAGUNA_IFACE_VER_MINOR		4
@@ -662,6 +664,9 @@ struct edgetpu_laguna_dev {
 	struct mutex mmu_lock;
 	spinlock_t clients_lock;
 	struct laguna_client *pasid_clients[LAGUNA_NUM_PASIDS];
+
+	struct thermal_cooling_device *cdev;
+	unsigned long cooling_state;
 };
 
 /* Core CSR accessors */
