@@ -26,6 +26,27 @@ config GOOGLE_GSA_TRUSTY
 	  only the mailbox command can be tried (aoc_cmd_mbox=1), which no
 	  Google kernel uses.
 
+config GOOGLE_MBU_CPM
+	bool "Google Tensor G6 CPM firmware interface"
+	depends on MAILBOX && OF
+	help
+	  The CPM is the power-management firmware of Google Tensor G6
+	  (Malibu). It owns the clocks, power domains and regulators, and is
+	  reached through two mailboxes, which need GOOGLE_MBA_CTRL.
+
+	  This driver gives other drivers the frequency tables of the DVFS
+	  domains, and MBFS, the CPM's file system of settings.
+
+config GOOGLE_MBU_CPM_KUNIT_TEST
+	bool "KUnit tests for the Tensor G6 CPM interface" if !KUNIT_ALL_TESTS
+	depends on GOOGLE_MBU_CPM && KUNIT=y
+	default KUNIT_ALL_TESTS
+	help
+	  Tests the messages to the CPM's services against a model of the
+	  firmware. They need no hardware.
+
+	  If unsure, say N.
+
 config GS201_AOC_SYSMMU
 	tristate "gs201 AoC System MMU static windows"
 	help
