@@ -11187,20 +11187,25 @@ F:	Documentation/devicetree/bindings/mailbox/google,mba-ctrl.yaml
 F:	Documentation/devicetree/bindings/npu/google,edgetpu-malibu.yaml
 F:	Documentation/devicetree/bindings/phy/google,lga-usb-phy.yaml
 F:	Documentation/devicetree/bindings/phy/google,zuma-pcie-phy.yaml
+F:	Documentation/devicetree/bindings/power/google,mbu-gpu-core-logic-pd.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs101-dtzpc.yaml
-F:	Documentation/devicetree/bindings/soc/google/google,gs101-gsa-v1.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs101-pmu.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs101-pmu-intr-gen.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs201-bcl.yaml
+F:	Documentation/devicetree/bindings/soc/google/google,mbu-*.yaml
 F:	Documentation/devicetree/bindings/usb/google,lga-dwc3.yaml
 F:	arch/arm64/boot/dts/exynos/google/
+F:	drivers/clk/google/
 F:	drivers/clk/samsung/clk-gs101.c
 F:	drivers/clk/samsung/clk-gs201.c
 F:	drivers/clk/samsung/clk-zuma.c
 F:	drivers/clk/samsung/clk-zumapro.c
 F:	drivers/devfreq/gs201-mif-devfreq.c
 F:	drivers/irqchip/irq-google-sgia.c
+F:	drivers/mailbox/google-mba-ctrl.c
 F:	drivers/phy/phy-google-usb.c
+F:	drivers/pmdomain/google/
+F:	drivers/soc/google/mbu-cpm*
 F:	drivers/soc/samsung/gs101-pmu.c
 F:	drivers/soc/samsung/gs201-bcl.c
 F:	drivers/phy/samsung/phy-gs101-ufs.c
@@ -11213,6 +11218,7 @@ F:	include/dt-bindings/clock/google,gs201*
 F:	include/dt-bindings/clock/google,zuma-acpm.h
 F:	include/dt-bindings/clock/google,zuma.h
 F:	include/dt-bindings/clock/google,zumapro*
+F:	include/linux/soc/google/mbu-cpm.h
 K:	[gG]oogle.?[tT]ensor
 
 GPD FAN DRIVER

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config CLK_GOOGLE_MBU_GPU_PF_STATE
+	tristate "Google Tensor G6 GPU performance states"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on GOOGLE_MBU_CPM && PM && HAS_IOMEM
+	help
+	  Support for the performance state controller of the GPU in Google
+	  Tensor G6 (Malibu). It is the GPU's clock, and also asks for the
+	  memory and fabric performance that goes with each rate. The rates
+	  come from the CPM firmware.

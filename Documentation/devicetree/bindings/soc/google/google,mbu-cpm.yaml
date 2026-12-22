@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/google/google,mbu-cpm.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor G6 CPM power-management firmware
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  The CPM firmware owns the clocks, power domains and regulators of Google
+  Tensor G6 (Malibu). The application processor exchanges messages of four
+  words with it through two google,mba-ctrl mailboxes in queue mode. Each slot
+  of a queue is a mailbox channel. Requests go into the slots of one mailbox in
+  order, and responses come in through the slots of the other.
+
+properties:
+  compatible:
+    const: google,mbu-cpm
+
+  mboxes:
+    items:
+      - description: request queue, slot 0
+      - description: request queue, slot 1
+      - description: request queue, slot 2
+      - description: request queue, slot 3
+      - description: request queue, slot 4
+      - description: request queue, slot 5
+      - description: request queue, slot 6
+      - description: request queue, slot 7
+      - description: response queue, slot 0
+      - description: response queue, slot 1
+      - description: response queue, slot 2
+      - description: response queue, slot 3
+
+required:
+  - compatible
+  - mboxes
+
+additionalProperties: false
+
+examples:
+  - |
+    cpm {
+        compatible = "google,mbu-cpm";
+        mboxes = <&cpm_req_mba 0>, <&cpm_req_mba 1>,
+                 <&cpm_req_mba 2>, <&cpm_req_mba 3>,
+                 <&cpm_req_mba 4>, <&cpm_req_mba 5>,
+                 <&cpm_req_mba 6>, <&cpm_req_mba 7>,
+                 <&cpm_resp_mba 0>, <&cpm_resp_mba 1>,
+                 <&cpm_resp_mba 2>, <&cpm_resp_mba 3>;
+    };

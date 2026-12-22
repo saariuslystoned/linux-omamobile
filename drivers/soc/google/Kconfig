@@ -7,11 +7,13 @@ menu "Google SoC drivers"
 config GOOGLE_GSA
 	tristate "Google GSA mailbox"
 	depends on DEBUG_FS
+	depends on MAILBOX
 	help
 	  The GSA is the security core of Google Tensor SoCs. It authenticates
 	  and loads the firmware of other cores, such as the AoC (the audio
 	  and sensor DSP), and is reached through a mailbox of command and
-	  response registers.
+	  response registers. On Tensor G6 (Malibu) that mailbox needs
+	  GOOGLE_MBA_CTRL as well.
 
 	  This driver gives the AoC driver the GSA's firmware loading and
 	  exposes status queries in debugfs, for bring-up.
@@ -25,6 +27,27 @@ config GOOGLE_GSA_TRUSTY
 	  hwmgr.aoc service in Trusty, as Google's kernels do. Without it,
 	  only the mailbox command can be tried (aoc_cmd_mbox=1), which no
 	  Google kernel uses.
+
+config GOOGLE_MBU_CPM
+	bool "Google Tensor G6 CPM firmware interface"
+	depends on MAILBOX && OF
+	help
+	  The CPM is the power-management firmware of Google Tensor G6
+	  (Malibu). It owns the clocks, power domains and regulators, and is
+	  reached through two mailboxes, which need GOOGLE_MBA_CTRL.
+
+	  This driver gives other drivers the frequency tables of the DVFS
+	  domains, and MBFS, the CPM's file system of settings.
+
+config GOOGLE_MBU_CPM_KUNIT_TEST
+	bool "KUnit tests for the Tensor G6 CPM interface" if !KUNIT_ALL_TESTS
+	depends on GOOGLE_MBU_CPM && KUNIT=y
+	default KUNIT_ALL_TESTS
+	help
+	  Tests the messages to the CPM's services against a model of the
+	  firmware. They need no hardware.
+
+	  If unsure, say N.
 
 config GS201_AOC_SYSMMU
 	tristate "gs201 AoC System MMU static windows"

@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/google,mbu-gpu-core-logic-pd.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor G6 GPU core logic power domain
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  The inner one of the two power domains of the GPU in Google Tensor G6
+  (Malibu). The outer one has the devices around the GPU, such as its SMMU, and
+  the register that controls this one.
+
+allOf:
+  - $ref: power-domain.yaml#
+
+properties:
+  compatible:
+    const: google,mbu-gpu-core-logic-pd
+
+  reg:
+    maxItems: 1
+
+  "#power-domain-cells":
+    const: 0
+
+  power-domains:
+    maxItems: 1
+    description: The outer power domain of the GPU.
+
+required:
+  - compatible
+  - reg
+  - "#power-domain-cells"
+  - power-domains
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    power-controller@3480a004 {
+        compatible = "google,mbu-gpu-core-logic-pd";
+        reg = <0x3480a004 0x4>;
+        #power-domain-cells = <0>;
+        power-domains = <&sswrp_gpu_pd>;
+    };

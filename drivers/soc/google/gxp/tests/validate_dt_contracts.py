@@ -75,6 +75,14 @@ EXPECTED_RMEM = {
 # window, whose vote trigger is at +0x24 (Laguna: +0x40, span 0x44).
 EXPECTED_PF_STATE_REGS = [(0x34812000, 0xC), (0x0EB61500, 0x28)]
 
+# Fabric, MEMSS and GMC level that goes with each GPU level. 0 is the fastest.
+EXPECTED_PF_STATE_VOTES = [
+    [0, 0, 0], [1, 1, 1], [2, 1, 2], [3, 2, 3], [3, 2, 4],
+    [3, 3, 5], [4, 3, 6], [4, 4, 7], [4, 4, 8], [5, 5, 9],
+    [5, 5, 10], [6, 6, 11], [7, 7, 13], [7, 7, 13], [7, 7, 13],
+]
+EXPECTED_GPU_CORE_LOGIC_REGS = [(0x3480A004, 0x4)]
+
 # SMMUs whose stage-1 table walks do not snoop. Mainline uses dma-coherent for
 # queues and walks alike, so setting it would skip PTE cache maintenance.
 NON_COHERENT_WALK_SMMUS = ("disp_smmu", "tpu_smmu", "med_smmu")
@@ -95,6 +103,18 @@ GIC_SPI, GIC_PPI = 0, 1
 LEVEL_HIGH, LEVEL_LOW = 4, 8
 
 EXPECTED_GSA_MBA_IRQ = [GIC_SPI, 336, LEVEL_HIGH, 0]
+EXPECTED_GSA_REGS = [(0x0E010000, 0x1000)]
+
+# The register window of the CPM's global block stops before the client windows.
+EXPECTED_CPM_SYSCON_REGS = [(0x0EA50000, 0x50)]
+# CPM mailbox -> (base, SPI, index in the global block, queue slots). The driver
+# expects the channels in this order: all requests first, then all responses.
+CPM_MBOX_SIZE = 0x1000
+CPM_MSG_WORDS = 4
+EXPECTED_CPM_MBOXES = {
+    "cpm_req_mba": (0x0EA60000, 15, 0, 8),
+    "cpm_resp_mba": (0x0EA61000, 16, 1, 4),
+}
 
 # The only /soc nodes that may be live. Everything else stays disabled.
 LIVE_SOC_LABELS = {"gic"}
@@ -795,6 +815,48 @@ def validate_sgia_wiring(soc: DtNode, labels: dict[str, DtNode]) -> int:
     return len(found)
 
 
+def validate_firmware_mailboxes(root: DtNode, labels: dict[str, DtNode]) -> None:
+    """Validate the GSA and CPM firmware nodes and their MBA mailboxes."""
+    check_reg_windows(labels, "gsa", EXPECTED_GSA_REGS)
+    gsa = get_label(labels, "gsa")
+    expect_prop(gsa, "compatible", ["google,mbu-gsa"])
+    for prop, target, arg in (("mboxes", "gsa_ap_0_mba", "0"), ("iommus", "amb_smmu", "0x8701")):
+        if parse_cell_groups(gsa.props.get(prop)) != [[f"&{target}", arg]]:
+            raise ValidationError(f"mbu.dtsi: gsa.{prop} must be <&{target} {arg}>")
+
+    gsa_mbox = get_label(labels, "gsa_ap_0_mba")
+    expect_prop(gsa_mbox, "compatible", ["google,mba-ctrl"])
+    expect_prop(gsa_mbox, "interrupts", EXPECTED_GSA_MBA_IRQ)
+    if "queue-mode" in gsa_mbox.props:
+        raise ValidationError("mbu.dtsi: the GSA mailbox holds one message, not a queue")
+
+    check_reg_windows(labels, "cpm_mba_syscon", EXPECTED_CPM_SYSCON_REGS)
+    channels = []
+    for label, (base, spi, client, slots) in EXPECTED_CPM_MBOXES.items():
+        check_reg_windows(labels, label, [(base, CPM_MBOX_SIZE)])
+        mbox = labels[label]
+        expect_prop(mbox, "compatible", ["google,mba-ctrl"])
+        expect_prop(mbox, "interrupts", [GIC_SPI, spi, LEVEL_HIGH, 0])
+        expect_prop(mbox, "#mbox-cells", [1])
+        expect_prop(mbox, "queue-mode", None)
+        expect_prop(mbox, "payload-size", [CPM_MSG_WORDS])
+        expect_prop(mbox, "mba-ip-version", [3, 0])
+        if parse_cell_groups(mbox.props.get("google,syscon-phandle")) != [
+            ["&cpm_mba_syscon", str(client)]
+        ]:
+            raise ValidationError(f"mbu.dtsi: {label} must be client {client} of cpm_mba_syscon")
+        channels += [[f"&{label}", str(slot)] for slot in range(slots)]
+
+    cpm = root.child_by_name("cpm")
+    if cpm is None or cpm.label != "cpm":
+        raise ValidationError("mbu.dtsi: missing /cpm node")
+    # "google,cpm" is the charging policy manager in the stock DT.
+    expect_prop(cpm, "compatible", ["google,mbu-cpm"])
+    expect_prop(cpm, "status", ["disabled"])
+    if parse_cell_groups(cpm.props.get("mboxes")) != channels:
+        raise ValidationError("mbu.dtsi: cpm.mboxes must list every queue slot in order")
+
+
 def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
     """Validate arch/arm64/boot/dts/exynos/google/mbu.dtsi invariants."""
     _, root = parse_dts(mbu_text)
@@ -872,13 +934,6 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
                 f"mbu.dtsi: /reserved-memory/{child.full_name} is "
                 f"{got[0]:#x}+{got[1]:#x}, expected {expected[0]:#x}+{expected[1]:#x}"
             )
-
-    # Validate /gsa stub is disabled.
-    gsa = root.child_by_name("gsa")
-    if gsa is None:
-        raise ValidationError("mbu.dtsi: missing /gsa node")
-    if parse_string_list(gsa.props.get("status")) != ["disabled"]:
-        raise ValidationError("mbu.dtsi: /gsa Stage 2 stub must stay status = 'disabled'")
 
     # Validate /soc children.
     soc = root.child_by_name("soc")
@@ -1063,6 +1118,15 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
     if parse_u32_cells(pf_state.props.get("#clock-cells")) != [0]:
         raise ValidationError("mbu.dtsi: gpu_pf_state must set #clock-cells = <0>")
     check_reg_windows(labels, "gpu_pf_state", EXPECTED_PF_STATE_REGS)
+    expect_refs(pf_state, "google,cpm", ["cpm"])
+    votes = parse_cell_groups(pf_state.props.get("google,pf-state-rates"))
+    if [[int(cell, 0) for cell in row] for row in votes] != EXPECTED_PF_STATE_VOTES:
+        raise ValidationError("mbu.dtsi: gpu_pf_state votes do not match the GPU levels")
+
+    check_reg_windows(labels, "gpu_core_logic_pd", EXPECTED_GPU_CORE_LOGIC_REGS)
+    core_logic = labels["gpu_core_logic_pd"]
+    expect_prop(core_logic, "compatible", ["google,mbu-gpu-core-logic-pd"])
+    expect_prop(core_logic, "#power-domain-cells", [0])
 
     for label, expected_regs in EXPECTED_GSA_MBA_REGS.items():
         check_reg_windows(labels, label, expected_regs)
@@ -1073,8 +1137,7 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
             "vii_mailbox",
         ]:
             raise ValidationError(f"mbu.dtsi: {label} reg-names mismatch")
-    expect_prop(labels["gsa_ap_0_mba"], "interrupts", EXPECTED_GSA_MBA_IRQ)
-
+    validate_firmware_mailboxes(root, labels)
     validate_boot_nodes(root, labels)
     sgia_count = validate_sgia_wiring(soc, labels)
 
@@ -1479,7 +1542,7 @@ def check_kodiak_dtb(dtc_bin: str, kodiak_text: str, tmp_dir: Path) -> None:
     live = {
         node.full_name
         for top in root.children
-        if top.name in ("soc", "gsa")
+        if top.name in ("soc", "cpm")
         for node in (top.children or [top])
         if parse_string_list(node.props.get("status", '"okay"')) == ["okay"]
     }
@@ -1843,6 +1906,28 @@ def run_self_tests(
         ("gic-disabled", "#interrupt-cells = <4>;", '#interrupt-cells = <4>; status = "disabled";'),
         ("root-interrupt-parent-dropped", "interrupt-parent = <&gic>;", ""),
         ("gsa-mailbox-irq-drift", "<0 336 4 0>", "<0 337 4 0>"),
+        ("gsa-moved", "reg = <0x0 0x0e010000", "reg = <0x0 0x0e011000"),
+        ("gsa-samsung-compatible", '"google,mbu-gsa"', '"google,gs201-gsa"'),
+        ("gsa-laguna-stream-id", "<&amb_smmu 0x8701>", "<&amb_smmu 0x8201>"),
+        ("gsa-mailbox-queue-mode", "<&gsa_mba_syscon 0>;", "<&gsa_mba_syscon 0>; queue-mode;"),
+        ("cpm-syscon-span", "0x0ea50000 0x0 0x50", "0x0ea50000 0x0 0x1000"),
+        ("cpm-request-mailbox-moved", "reg = <0x0 0x0ea60000", "reg = <0x0 0x0ea62000"),
+        ("cpm-request-irq-drift", "<0 15 4 0>", "<0 17 4 0>"),
+        ("cpm-response-irq-drift", "<0 16 4 0>", "<0 15 4 0>"),
+        ("cpm-response-wrong-client", "<&cpm_mba_syscon 1>", "<&cpm_mba_syscon 0>"),
+        ("cpm-queue-mode-dropped", "queue-mode;", ""),
+        ("cpm-message-size-drift", "payload-size = <4>", "payload-size = <8>"),
+        ("cpm-ip-version-drift", "mba-ip-version = <3 0>", "mba-ip-version = <2 0>"),
+        ("cpm-charging-policy-compatible", '"google,mbu-cpm"', '"google,cpm"'),
+        ("cpm-slots-swapped", "<&cpm_req_mba 0>, <&cpm_req_mba 1>",
+         "<&cpm_req_mba 1>, <&cpm_req_mba 0>"),
+        ("cpm-slot-dropped", "<&cpm_resp_mba 2>, <&cpm_resp_mba 3>", "<&cpm_resp_mba 2>"),
+        ("cpm-enabled", '<&cpm_resp_mba 3>;\n\t\tstatus = "disabled"',
+         '<&cpm_resp_mba 3>;\n\t\tstatus = "okay"'),
+        ("gpu-pf-state-no-cpm", "google,cpm = <&cpm>;", ""),
+        ("gpu-pf-state-vote-drift", "<4 3 6>", "<4 3 5>"),
+        ("gpu-pf-state-vote-row-dropped", "<7 7 13>, <7 7 13>, <7 7 13>", "<7 7 13>, <7 7 13>"),
+        ("gpu-core-logic-moved", "reg = <0x0 0x3480a004", "reg = <0x0 0x3480a008"),
         (
             "uart-waits-for-cpm-clock",
             "clock-frequency = <200000000>;",

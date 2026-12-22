@@ -33,12 +33,39 @@ properties:
 
   power-domains:
     maxItems: 1
+    description: The outer power domain of the GPU, which has the registers.
+
+  google,cpm:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The CPM power-management firmware, which knows the clock rate of each
+      performance state.
+
+  google,pf-state-rates:
+    $ref: /schemas/types.yaml#/definitions/uint32-matrix
+    description:
+      What to vote for in each performance state of the GPU. State 0 comes
+      first and is the fastest. The votes are performance states as well, so 0
+      asks for the most.
+    minItems: 1
+    maxItems: 32
+    items:
+      items:
+        - description: fabric
+          maximum: 15
+        - description: memory subsystem
+          maximum: 15
+        - description: memory controller
+          maximum: 15
 
 required:
   - compatible
   - reg
   - reg-names
   - "#clock-cells"
+  - power-domains
+  - google,cpm
+  - google,pf-state-rates
 
 additionalProperties: false
 
@@ -50,4 +77,7 @@ examples:
               <0x0eb61500 0x28>;
         reg-names = "pfsm-ns", "fabric_vote";
         #clock-cells = <0>;
+        power-domains = <&sswrp_gpu_pd>;
+        google,cpm = <&cpm>;
+        google,pf-state-rates = <0 0 0>, <1 1 1>, <2 1 2>;
     };

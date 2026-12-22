@@ -19,10 +19,11 @@
  * The CPU, PSCI, timer and GIC nodes and the reserved-memory carveouts are
  * live, and a board file may enable the UART. Every other device node is
  * disabled. The SMMUs and their PMCGs have their interrupts described, but no
- * device has its power domain or clocks yet, because those belong to the CPM
- * firmware and have no driver. Do not enable a node before its power domain
- * is described: SMMU, interrupt aggregator and accelerator MMIO is only
- * reachable while its power domain is on.
+ * device has its power domain or clocks yet. Those belong to the CPM firmware.
+ * There is a driver for its mailboxes, but none for its power domains. Do not
+ * enable a node before its power domain is described: SMMU, interrupt
+ * aggregator, GPU and accelerator MMIO is only reachable while its power domain
+ * is on.
  *
  * Notice:
  * - No proprietary firmware blobs, serial numbers, IMEIs, or MAC addresses.
@@ -485,14 +486,18 @@
 		};
 	};
 
-	gsa: gsa {
-		compatible = "google,gs101-gsa-v1";
-		log-region = <&gsa_reserved_log>;
-		/* amb_smmu stream ID moves 0x8201 (Laguna) -> 0x8701. */
-		iommus = <&amb_smmu 0x8701>;
-		mboxes = <&gsa_ap_0_mba 0>;
-		mbox-channels = <1>;
-		channel-max-pending-msgs = <1>;
+	/*
+	 * CPM power-management firmware. The first 8 channels are the slots of
+	 * its request queue, the others are the slots of its response queue.
+	 */
+	cpm: cpm {
+		compatible = "google,mbu-cpm";
+		mboxes = <&cpm_req_mba 0>, <&cpm_req_mba 1>,
+			 <&cpm_req_mba 2>, <&cpm_req_mba 3>,
+			 <&cpm_req_mba 4>, <&cpm_req_mba 5>,
+			 <&cpm_req_mba 6>, <&cpm_req_mba 7>,
+			 <&cpm_resp_mba 0>, <&cpm_resp_mba 1>,
+			 <&cpm_resp_mba 2>, <&cpm_resp_mba 3>;
 		status = "disabled";
 	};
 
@@ -714,6 +719,22 @@
 			status = "disabled";
 		};
 
+		/*
+		 * The AP talks to the GSA only through the mailbox. The registers
+		 * are in the stock DT, but no driver touches them.
+		 */
+		gsa: gsa-ns@e010000 {
+			compatible = "google,mbu-gsa";
+			reg = <0x0 0x0e010000 0x0 0x1000>;
+			log-region = <&gsa_reserved_log>;
+			/* amb_smmu stream ID moves 0x8201 (Laguna) -> 0x8701. */
+			iommus = <&amb_smmu 0x8701>;
+			mboxes = <&gsa_ap_0_mba 0>;
+			mbox-channels = <1>;
+			channel-max-pending-msgs = <1>;
+			status = "disabled";
+		};
+
 		aoss_aon_multicast_aggr_8: interrupt-controller@e6020a0 {
 			compatible = "google,level-sgia";
 			reg = <0x0 0x0e6020a0 0x0 0x20>;
@@ -730,6 +751,38 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 23 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		cpm_mba_syscon: syscon@ea50000 {
+			compatible = "google,cpm-mba-global", "syscon";
+			reg = <0x0 0x0ea50000 0x0 0x50>;
+			status = "disabled";
+		};
+
+		/* 8 slots of 4 words */
+		cpm_req_mba: mailbox@ea60000 {
+			compatible = "google,mba-ctrl";
+			reg = <0x0 0x0ea60000 0x0 0x1000>;
+			interrupts = <GIC_SPI 15 IRQ_TYPE_LEVEL_HIGH 0>;
+			#mbox-cells = <1>;
+			google,syscon-phandle = <&cpm_mba_syscon 0>;
+			mba-ip-version = <3 0>;
+			payload-size = <4>;
+			queue-mode;
+			status = "disabled";
+		};
+
+		/* 4 slots of 4 words */
+		cpm_resp_mba: mailbox@ea61000 {
+			compatible = "google,mba-ctrl";
+			reg = <0x0 0x0ea61000 0x0 0x1000>;
+			interrupts = <GIC_SPI 16 IRQ_TYPE_LEVEL_HIGH 0>;
+			#mbox-cells = <1>;
+			google,syscon-phandle = <&cpm_mba_syscon 1>;
+			mba-ip-version = <3 0>;
+			payload-size = <4>;
+			queue-mode;
 			status = "disabled";
 		};
 
@@ -865,6 +918,19 @@
 		};
 
 		/*
+		 * The inner of the GPU's two power domains. It must get the outer
+		 * one, sswrp_gpu, as its parent before it is enabled: access while
+		 * that is off is fatal. The CPM switches it, through the MBFS file
+		 * syspm/clients/vm1/gpu.v.
+		 */
+		gpu_core_logic_pd: power-controller@3480a004 {
+			compatible = "google,mbu-gpu-core-logic-pd";
+			reg = <0x0 0x3480a004 0x0 0x4>;
+			#power-domain-cells = <0>;
+			status = "disabled";
+		};
+
+		/*
 		 * PF-state block relocated from Laguna 0x34813000 / 0x5361500.
 		 * The stock DT names this node @34809000, but that unit address
 		 * is stale: its reg property and the bound resource in
@@ -880,6 +946,17 @@
 			      <0x0 0x0eb61500 0x0 0x28>;
 			reg-names = "pfsm-ns", "fabric_vote";
 			#clock-cells = <0>;
+			google,cpm = <&cpm>;
+			/*
+			 * Fabric, MEMSS and GMC level for each GPU level. Level 0
+			 * is the fastest, 1286 MHz on the stock kernel. The CPM
+			 * has the rates.
+			 */
+			google,pf-state-rates = <0 0 0>, <1 1 1>, <2 1 2>,
+						<3 2 3>, <3 2 4>, <3 3 5>,
+						<4 3 6>, <4 4 7>, <4 4 8>,
+						<5 5 9>, <5 5 10>, <6 6 11>,
+						<7 7 13>, <7 7 13>, <7 7 13>;
 			status = "disabled";
 		};
 
