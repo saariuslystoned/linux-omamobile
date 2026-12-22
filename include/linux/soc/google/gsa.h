@@ -26,11 +26,16 @@ struct device;
 /* The AoC image header the GSA authenticates is always 4 KiB */
 #define GSA_AOC_HEADER_SIZE		4096
 
+/* Header of an image with a post-quantum signature, for gsa_load_fw_image_pq() */
+#define GSA_PQ_HEADER_SIZE		0x5000
+
 struct device *gsa_get_device(struct device *client);
 void gsa_put_device(struct device *gsa);
 
 int gsa_load_aoc_fw_image(struct device *gsa, dma_addr_t header,
 			  phys_addr_t body);
+int gsa_load_fw_image_pq(struct device *gsa, dma_addr_t header,
+			 phys_addr_t body, u32 body_len);
 int gsa_send_aoc_cmd(struct device *gsa, u32 cmd);
 int gsa_unload_aoc_fw_image(struct device *gsa);
 

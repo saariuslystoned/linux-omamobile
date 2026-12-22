@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Google GSA mailbox (gs201)
+ * Google GSA mailbox
  *
- * The GSA is the security core of Tensor SoCs. The AP reaches it through a
- * Samsung-style mailbox: the command goes into shared register 0, the
- * argument count into 1 and the arguments after them; the AP raises
- * interrupt 0 on the GSA side, and the GSA answers in the same registers
- * (command | BIT(31), error, argument count, arguments) and raises interrupt
- * 0 on the AP side.
+ * The GSA is the security core of Tensor SoCs. The AP sends it a message of 16
+ * words: the command, the argument count and the arguments. The GSA answers
+ * with another one (command | BIT(31), error, argument count, arguments). Two
+ * mailboxes can carry them:
+ *
+ *   Samsung-style, up to Tensor G4, driven here. Both messages go through the
+ *   same shared registers. The AP raises interrupt 0 on the GSA side for a
+ *   command, and the GSA raises interrupt 0 on the AP side for the answer.
+ *
+ *   MBA on Tensor G6 (Malibu), a separate device with a mailbox controller
+ *   driver (google-mba-ctrl).
  *
  * The GSA authenticates and loads the AoC (audio and sensor DSP) firmware
  * (gsa_load_aoc_fw_image(), mailbox command 90). AoC state commands
@@ -20,7 +25,8 @@
  * time the GSA core powers up; without a hypervisor nothing does, so with
  * the optional "s2mpu" register range this driver sets its CTRL0 to 0 (no
  * other S2MPU register is touched) for the duration of an image load, under
- * a GSA wakelock, which keeps the GSA core and its S2MPU powered.
+ * a GSA wakelock, which keeps the GSA core and its S2MPU powered. On Malibu
+ * there is an SMMU in its place, which the DMA API takes care of.
  *
  * debugfs, for bring-up:
  *
@@ -49,11 +55,13 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/jiffies.h>
+#include <linux/mailbox_client.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/seq_file.h>
 #include <linux/soc/google/gsa.h>
 #include <linux/spinlock.h>
@@ -68,10 +76,13 @@
 #define MBOX_INTMSR0			0x0030
 #define MBOX_INTGR1			0x0040
 #define MBOX_SR(n)			(0x0080 + (n) * 4)
-#define MBOX_SR_NUM			16
 
 #define MBOX_HOST_REQ_IRQ		BIT(0)	/* AP -> GSA, INTGR1 */
 #define MBOX_CLIENT_RSP_IRQ		BIT(0)	/* GSA -> AP, IRQ0 */
+
+#define GSA_MSG_WORDS			16
+/* An MBA mailbox copies as much as it has registers, 32 words at most */
+#define GSA_MBA_WORDS			32
 
 #define GSA_MB_CMD_RSP			BIT(31)
 
@@ -82,6 +93,7 @@
 #define GSA_MB_CMD_SJTAG_GET_STATUS	100
 #define GSA_MB_CMD_WAKELOCK_ACQUIRE	150
 #define GSA_MB_CMD_WAKELOCK_RELEASE	151
+#define GSA_MB_CMD_PQ_AUTH_IMG		0x1a7d0010
 
 /* Errors (gsa_mbox.c, enum gsa_mb_error) */
 #define GSA_MB_OK			0
@@ -92,6 +104,7 @@
 #define GSA_MB_ERR_OUT_OF_RESOURCES	5
 #define GSA_MB_ERR_BAD_HANDLE		6
 #define GSA_MB_ERR_TIMED_OUT		130
+#define GSA_MB_PQ_AUTH_OK		0x4fd1398b	/* from GSA_MB_CMD_PQ_AUTH_IMG */
 
 /* S2MPU (s2mpu-regs.h) */
 #define S2MPU_CTRL0			0x0000
@@ -134,14 +147,31 @@ struct gsa_tz {
 };
 #endif
 
+struct gsa;
+
+struct gsa_transport {
+	int (*init)(struct platform_device *pdev, struct gsa *gsa);
+	void (*exit)(struct gsa *gsa);
+	/* Send @req and wait for the answer. -ETIMEDOUT if none comes. */
+	int (*exchange)(struct gsa *gsa, const u32 *req, u32 req_words,
+			u32 *rsp, unsigned int timeout_ms);
+	bool pq_images;			/* the GSA knows GSA_MB_CMD_PQ_AUTH_IMG */
+};
+
 struct gsa {
 	struct device *dev;
+	const struct gsa_transport *transport;
 	void __iomem *base;
 	void __iomem *s2mpu;
 	spinlock_t irq_lock;		/* INTMR0 read-modify-write */
 	struct mutex cmd_lock;		/* one command in the shared registers */
 	struct mutex wake_lock;		/* wake_count, S2MPU */
 	struct completion rsp;
+	struct mbox_client mba_client;
+	struct mbox_chan *mba_chan;
+	u32 mba_req[GSA_MBA_WORDS];
+	spinlock_t mba_lock;		/* mba_rsp */
+	u32 *mba_rsp;			/* where the answer goes, if one is due */
 	struct dentry *debugfs;
 	unsigned int wake_count;
 	bool wedged;
@@ -201,6 +231,74 @@ static int gsa_err_to_errno(u32 err)
 	}
 }
 
+static int gsa_samsung_exchange(struct gsa *gsa, const u32 *req, u32 req_words,
+				u32 *rsp, unsigned int timeout_ms)
+{
+	u32 i;
+
+	for (i = 0; i < req_words; i++)
+		writel(req[i], gsa->base + MBOX_SR(i));
+
+	reinit_completion(&gsa->rsp);
+	writel(MBOX_CLIENT_RSP_IRQ, gsa->base + MBOX_INTCR0);
+	gsa_mask_rsp(gsa, false);
+
+	writel(MBOX_HOST_REQ_IRQ, gsa->base + MBOX_INTGR1);
+
+	if (!wait_for_completion_timeout(&gsa->rsp,
+					 msecs_to_jiffies(timeout_ms))) {
+		gsa_mask_rsp(gsa, true);
+		return -ETIMEDOUT;
+	}
+
+	for (i = 0; i < GSA_MSG_WORDS; i++)
+		rsp[i] = readl(gsa->base + MBOX_SR(i));
+
+	writel(MBOX_CLIENT_RSP_IRQ, gsa->base + MBOX_INTCR0);
+
+	return 0;
+}
+
+static void gsa_mba_rx(struct mbox_client *cl, void *msg)
+{
+	struct gsa *gsa = container_of(cl, struct gsa, mba_client);
+
+	guard(spinlock_irqsave)(&gsa->mba_lock);
+
+	if (!gsa->mba_rsp) {
+		dev_warn_ratelimited(gsa->dev, "unexpected message, dropped\n");
+		return;
+	}
+	memcpy(gsa->mba_rsp, msg, GSA_MSG_WORDS * sizeof(u32));
+	gsa->mba_rsp = NULL;
+	complete(&gsa->rsp);
+}
+
+static int gsa_mba_exchange(struct gsa *gsa, const u32 *req, u32 req_words,
+			    u32 *rsp, unsigned int timeout_ms)
+{
+	int ret;
+
+	memset(gsa->mba_req, 0, sizeof(gsa->mba_req));
+	memcpy(gsa->mba_req, req, req_words * sizeof(u32));
+
+	reinit_completion(&gsa->rsp);
+	scoped_guard(spinlock_irqsave, &gsa->mba_lock)
+		gsa->mba_rsp = rsp;
+
+	ret = mbox_send_message(gsa->mba_chan, gsa->mba_req);
+	if (ret >= 0)
+		wait_for_completion_timeout(&gsa->rsp, msecs_to_jiffies(timeout_ms));
+
+	scoped_guard(spinlock_irqsave, &gsa->mba_lock) {
+		if (!gsa->mba_rsp)
+			return 0;
+		gsa->mba_rsp = NULL;
+	}
+
+	return ret < 0 ? ret : -ETIMEDOUT;
+}
+
 /*
  * Run one command. Returns the number of response arguments copied to
  * @rsp_args, or a negative error. The GSA's own error code, if any, is
@@ -210,13 +308,19 @@ static int gsa_cmd_timeout(struct gsa *gsa, u32 cmd, const u32 *req_args,
 			   u32 req_argc, u32 *rsp_args, u32 rsp_max,
 			   u32 *gsa_err, unsigned int timeout_ms)
 {
+	u32 req[GSA_MSG_WORDS], rsp[GSA_MSG_WORDS];
 	u32 rsp_cmd, err, argc, i;
 	int ret;
 
-	if (req_argc + 2 > MBOX_SR_NUM)
+	if (req_argc + 2 > GSA_MSG_WORDS)
 		return -EINVAL;
 
 	*gsa_err = 0;
+
+	req[0] = cmd;
+	req[1] = req_argc;
+	for (i = 0; i < req_argc; i++)
+		req[i + 2] = req_args[i];
 
 	mutex_lock(&gsa->cmd_lock);
 
@@ -225,41 +329,29 @@ static int gsa_cmd_timeout(struct gsa *gsa, u32 cmd, const u32 *req_args,
 		goto out;
 	}
 
-	writel(cmd, gsa->base + MBOX_SR(0));
-	writel(req_argc, gsa->base + MBOX_SR(1));
-	for (i = 0; i < req_argc; i++)
-		writel(req_args[i], gsa->base + MBOX_SR(i + 2));
-
-	reinit_completion(&gsa->rsp);
-	writel(MBOX_CLIENT_RSP_IRQ, gsa->base + MBOX_INTCR0);
-	gsa_mask_rsp(gsa, false);
-
 	dev_dbg(gsa->dev, "cmd %u, %u args\n", cmd, req_argc);
-	writel(MBOX_HOST_REQ_IRQ, gsa->base + MBOX_INTGR1);
-
-	if (!wait_for_completion_timeout(&gsa->rsp,
-					 msecs_to_jiffies(timeout_ms))) {
-		gsa_mask_rsp(gsa, true);
+	ret = gsa->transport->exchange(gsa, req, req_argc + 2, rsp, timeout_ms);
+	if (ret) {
 		gsa->wedged = true;
-		dev_err(gsa->dev, "cmd %u: no answer in %u ms, mailbox disabled\n",
-			cmd, timeout_ms);
-		ret = -ETIMEDOUT;
+		dev_err(gsa->dev, "cmd %u: no answer in %u ms (%d), mailbox disabled\n",
+			cmd, timeout_ms, ret);
 		goto out;
 	}
 
-	rsp_cmd = readl(gsa->base + MBOX_SR(0));
-	err = readl(gsa->base + MBOX_SR(1));
-	argc = readl(gsa->base + MBOX_SR(2));
-
-	writel(MBOX_CLIENT_RSP_IRQ, gsa->base + MBOX_INTCR0);
+	rsp_cmd = rsp[0];
+	err = rsp[1];
+	argc = rsp[2];
 
 	dev_info(gsa->dev, "cmd %u: answer 0x%08x err %u argc %u\n",
 		 cmd, rsp_cmd, err, argc);
 
-	if (rsp_cmd != (cmd | GSA_MB_CMD_RSP) || argc + 3 > MBOX_SR_NUM) {
+	if (rsp_cmd != (cmd | GSA_MB_CMD_RSP) || argc > GSA_MSG_WORDS - 3) {
 		ret = -EIO;
 		goto out;
 	}
+
+	if (cmd == GSA_MB_CMD_PQ_AUTH_IMG && err == GSA_MB_PQ_AUTH_OK)
+		err = GSA_MB_OK;
 
 	*gsa_err = err;
 	if (err) {
@@ -269,7 +361,7 @@ static int gsa_cmd_timeout(struct gsa *gsa, u32 cmd, const u32 *req_args,
 
 	argc = min(argc, rsp_max);
 	for (i = 0; i < argc; i++)
-		rsp_args[i] = readl(gsa->base + MBOX_SR(i + 3));
+		rsp_args[i] = rsp[i + 3];
 	ret = argc;
 out:
 	mutex_unlock(&gsa->cmd_lock);
@@ -388,6 +480,51 @@ out:
 	return ret;
 }
 EXPORT_SYMBOL_GPL(gsa_load_aoc_fw_image);
+
+/**
+ * gsa_load_fw_image_pq() - authenticate and load an image with a v2 header
+ * @dev: the GSA device, from gsa_get_device()
+ * @header: DMA address (for the GSA device) of the image header, which is
+ *	GSA_PQ_HEADER_SIZE long
+ * @body: physical address of the image body, at its load address
+ * @body_len: length of the image body
+ *
+ * From Tensor G6 (Malibu) on, images have a longer header with a post-quantum
+ * signature. The command is the same for the AoC, TPU and DSP firmware.
+ *
+ * On success the GSA has locked the body: the AP must not access it any
+ * more.
+ *
+ * Return: 0 on success, -EOPNOTSUPP if this GSA does not know such images, or
+ * another negative error.
+ */
+int gsa_load_fw_image_pq(struct device *dev, dma_addr_t header,
+			 phys_addr_t body, u32 body_len)
+{
+	struct gsa *gsa = dev_get_drvdata(dev);
+	u32 req[] = {
+		lower_32_bits(header), upper_32_bits(header),
+		lower_32_bits(body), upper_32_bits(body),
+		body_len, GSA_PQ_HEADER_SIZE,
+	};
+	u32 err;
+	int ret;
+
+	if (!gsa->transport->pq_images)
+		return -EOPNOTSUPP;
+
+	dev_info(dev, "loading image: header %pad body %pa + %#x\n",
+		 &header, &body, body_len);
+	ret = gsa_cmd_timeout(gsa, GSA_MB_CMD_PQ_AUTH_IMG, req, ARRAY_SIZE(req),
+			      NULL, 0, &err, GSA_LOAD_TIMEOUT_MS);
+	if (ret < 0) {
+		dev_err(dev, "image load failed: %d (gsa err %#x)\n", ret, err);
+		return ret;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(gsa_load_fw_image_pq);
 
 static int gsa_mbox_aoc_cmd(struct gsa *gsa, u32 cmd)
 {
@@ -768,28 +905,11 @@ static int gsa_s2mpu_ctrl0_show(struct seq_file *s, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(gsa_s2mpu_ctrl0);
 
-static int gsa_probe(struct platform_device *pdev)
+static int gsa_samsung_init(struct platform_device *pdev, struct gsa *gsa)
 {
 	struct device *dev = &pdev->dev;
 	struct resource *res;
-	struct gsa *gsa;
 	int irq, ret;
-
-	gsa = devm_kzalloc(dev, sizeof(*gsa), GFP_KERNEL);
-	if (!gsa)
-		return -ENOMEM;
-
-	gsa->dev = dev;
-	spin_lock_init(&gsa->irq_lock);
-	mutex_init(&gsa->cmd_lock);
-	mutex_init(&gsa->wake_lock);
-	init_completion(&gsa->rsp);
-#if IS_ENABLED(CONFIG_GOOGLE_GSA_TRUSTY)
-	gsa->tz.dev = dev;
-	mutex_init(&gsa->tz.req_lock);
-	mutex_init(&gsa->tz.rsp_lock);
-	init_completion(&gsa->tz.reply);
-#endif
 
 	gsa->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(gsa->base))
@@ -807,17 +927,84 @@ static int gsa_probe(struct platform_device *pdev)
 	if (irq < 0)
 		return irq;
 
-	/* Image headers for the GSA are kept below 4 GiB, to be safe */
-	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
-	if (ret)
-		return ret;
-
 	/* Known state: all 16 GSA -> AP interrupts masked, as Google does */
 	writel(0xffff, gsa->base + MBOX_INTMR0);
 
 	ret = devm_request_irq(dev, irq, gsa_irq, 0, dev_name(dev), gsa);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to request IRQ\n");
+
+	return 0;
+}
+
+static void gsa_samsung_exit(struct gsa *gsa)
+{
+	writel(0xffff, gsa->base + MBOX_INTMR0);
+}
+
+static const struct gsa_transport gsa_samsung_transport = {
+	.init = gsa_samsung_init,
+	.exit = gsa_samsung_exit,
+	.exchange = gsa_samsung_exchange,
+};
+
+static int gsa_mba_init(struct platform_device *pdev, struct gsa *gsa)
+{
+	gsa->mba_client.dev = &pdev->dev;
+	gsa->mba_client.rx_callback = gsa_mba_rx;
+
+	gsa->mba_chan = mbox_request_channel(&gsa->mba_client, 0);
+	if (IS_ERR(gsa->mba_chan))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gsa->mba_chan),
+				     "no mailbox channel\n");
+
+	return 0;
+}
+
+static void gsa_mba_exit(struct gsa *gsa)
+{
+	mbox_free_channel(gsa->mba_chan);
+}
+
+static const struct gsa_transport gsa_mba_transport = {
+	.init = gsa_mba_init,
+	.exit = gsa_mba_exit,
+	.exchange = gsa_mba_exchange,
+	.pq_images = true,
+};
+
+static int gsa_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct gsa *gsa;
+	int ret;
+
+	gsa = devm_kzalloc(dev, sizeof(*gsa), GFP_KERNEL);
+	if (!gsa)
+		return -ENOMEM;
+
+	gsa->dev = dev;
+	gsa->transport = device_get_match_data(dev);
+	spin_lock_init(&gsa->irq_lock);
+	spin_lock_init(&gsa->mba_lock);
+	mutex_init(&gsa->cmd_lock);
+	mutex_init(&gsa->wake_lock);
+	init_completion(&gsa->rsp);
+#if IS_ENABLED(CONFIG_GOOGLE_GSA_TRUSTY)
+	gsa->tz.dev = dev;
+	mutex_init(&gsa->tz.req_lock);
+	mutex_init(&gsa->tz.rsp_lock);
+	init_completion(&gsa->tz.reply);
+#endif
+
+	/* Image headers for the GSA are kept below 4 GiB, to be safe */
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	if (ret)
+		return ret;
+
+	ret = gsa->transport->init(pdev, gsa);
+	if (ret)
+		return ret;
 
 	gsa->debugfs = debugfs_create_dir(dev_name(dev), NULL);
 	debugfs_create_file("sjtag_status", 0400, gsa->debugfs, gsa,
@@ -835,7 +1022,7 @@ static int gsa_probe(struct platform_device *pdev)
 	/* Last: gsa_get_device() treats drvdata as "probed" */
 	platform_set_drvdata(pdev, gsa);
 
-	dev_info(dev, "mailbox ready, irq %d%s%s%s\n", irq,
+	dev_info(dev, "mailbox ready%s%s%s\n",
 		 gsa->s2mpu ? ", S2MPU" : "",
 		 IS_ENABLED(CONFIG_GOOGLE_GSA_TRUSTY) ? ", Trusty" : "",
 		 aoc_query ? ", aoc_state query enabled" : "");
@@ -852,12 +1039,13 @@ static void gsa_remove(struct platform_device *pdev)
 	gsa_tz_close(&gsa->tz);
 	mutex_unlock(&gsa->tz.req_lock);
 #endif
-	writel(0xffff, gsa->base + MBOX_INTMR0);
+	gsa->transport->exit(gsa);
 }
 
 static const struct of_device_id gsa_of_match[] = {
-	{ .compatible = "google,gs201-gsa" },
-	{ .compatible = "google,zumapro-gsa" },
+	{ .compatible = "google,gs201-gsa", .data = &gsa_samsung_transport },
+	{ .compatible = "google,mbu-gsa", .data = &gsa_mba_transport },
+	{ .compatible = "google,zumapro-gsa", .data = &gsa_samsung_transport },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gsa_of_match);
