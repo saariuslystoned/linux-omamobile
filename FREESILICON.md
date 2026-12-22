@@ -35,7 +35,7 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 
 ### Minimal first boot (`mbu-kodiak.dts`)
 
-`mbu-kodiak.dtb` has only what a kernel needs to reach an initramfs: 7 CPUs, PSCI, GICv3, the arch timer, `serial0` and ramoops. Nothing in it depends on the CPM firmware, which has no driver yet. **It has not been booted on hardware.**
+`mbu-kodiak.dtb` has only what a kernel needs to reach an initramfs: 7 CPUs, PSCI, GICv3, the arch timer, `serial0` and ramoops. Nothing in it depends on the CPM firmware. **It has not been booted on hardware.**
 
 - **Log:** ramoops at `0x95200000` is the main one (2 MiB console, 2 MiB pmsg). `malibu_path_c.config` builds pstore in for this. The bootloader leaves the UART console off, so the UART may turn out to be unclocked. If the boot stops before anything reaches ramoops, try without `earlycon`.
 - **DRAM:** `memory@80000000` is an empty placeholder. The bootloader fills it in and adds the other banks.
@@ -46,6 +46,22 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 On Malibu the SMMU and PMCG interrupts do not reach the GIC directly. They go through `google,pulse-sgia` and `google,level-sgia` blocks, which merge up to 32 lines each and are chained up to three deep. `CONFIG_GOOGLE_SGIA_IRQ` drives both types.
 
 `mbu.dtsi` has the 41 aggregators between the GIC and the 6 SMMUs and 33 PMCGs. The 34th PMCG (`gpca`) has no interrupt in the stock DT. The aggregators, SMMUs and PMCGs are all disabled: most sit in a power domain that only the CPM firmware can turn on, and an access while it is off is fatal.
+
+### CPM, GSA and GPU performance states
+
+The drivers below are in place, and `mbu.dtsi` has their nodes, all disabled. **None of this has run on hardware.** It was tested against software models of the registers and firmware.
+
+| Piece | Driver | What it does |
+| --- | --- | --- |
+| MBA mailbox | `drivers/mailbox/google-mba-ctrl.c` | `google,mba-ctrl` in non-queue mode (GSA) and queue mode (CPM, `queue-mode`). No doorbells. |
+| CPM firmware | `drivers/soc/google/mbu-cpm.c` | Transactions with a 3 s limit. Service 14 gives the frequency table of each DVFS domain. Service `0x14` is MBFS, the CPM's file system of settings. |
+| GSA | `drivers/soc/google/gsa.c` | `google,mbu-gsa` uses the MBA mailbox. gs201 and zumapro keep the Samsung one. `gsa_load_fw_image_pq()` loads images with the `0x5000`-byte v2 header. |
+| GPU clock | `drivers/clk/google/clk-mbu-gpu-pf-state.c` | GPU rate and the memory and fabric vote that goes with it. Level 0 is the fastest. |
+| GPU core logic | `drivers/pmdomain/google/mbu-gpu-core-logic.c` | The inner one of the GPU's two power domains. |
+
+- **Next step:** the CPM's power domains (`sswrp_*`). They are switched by writing 1 or 0 to MBFS files under `syspm/clients/vm1`. The CPM answers `-EAGAIN` when it starts to switch, and reports the end with a message of its own, which `mbu-cpm.c` drops for now. Until there is a driver, nothing can turn on the GPU's outer domain, and both GPU drivers refuse to probe without it.
+- The CPM also needs `cpm_mba_syscon`, `cpm_req_mba` and `cpm_resp_mba` enabled, and the GSA needs `gsa_mba_syscon`, `gsa_ap_0_mba` and `amb_smmu` with its interrupt aggregator.
+- The mailbox alone can authenticate firmware for the TPU, DSP and AoC. Starting them goes through Trusty.
 
 ### Retail `work_mode=mcu` vs `direct`
 
