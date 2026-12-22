@@ -22,16 +22,30 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 
 ### Laguna -> Malibu delta (`arch/arm64/boot/dts/exynos/google/mbu.dtsi`)
 
-`mbu.dtsi` is a Stage 2 topology file. Its reserved-memory carveouts are live. Its device nodes are disabled stubs until their interrupt, clock and power-domain wiring is described. No board `.dts` includes it yet.
+`mbu.dtsi` describes the CPUs, PSCI idle states, GICv3, timer and reserved-memory carveouts, which are live, and one UART that a board can enable. All other device nodes stay disabled until their clocks and power domains are described. `mbu-kodiak.dts` is the first board file: see [Minimal first boot](#minimal-first-boot-mbu-kodiakdts).
 
 | Block | Laguna | Malibu |
 | --- | --- | --- |
-| SMMUv3 window | `0x40000` (256 KiB) | `0x20000` (128 KiB), plus `6` MMU-700 TCU PMCG nodes (`+0x02000` / `+0x22000`) and `28` TBU PMCG nodes (`TBU +0x02000` / `+0x12000`, `arm,smmu-v3-pmcg`) across all six controllers (`amb`, `disp`, `gpu`, `tpu`, `aurdsp`, `med`; page 1 exposure and IRQ/PD wiring pending verification) |
+| SMMUv3 window | `0x40000` (256 KiB) | `0x20000` (128 KiB), plus `6` MMU-700 TCU PMCG nodes (`+0x02000` / `+0x22000`) and `28` TBU PMCG nodes (`TBU +0x02000` / `+0x12000`, `arm,smmu-v3-pmcg`) across all six controllers (`amb`, `disp`, `gpu`, `tpu`, `aurdsp`, `med`; interrupts wired through the SGIA aggregators, power domains pending) |
 | SMMU bases | `tpu 0x36200000`, `aur 0x385c0000`, `amb 0x5b80000`, `dpu 0xed80000`, `ispfe 0xfd00000`, `inf 0x35100000` | `tpu 0x36100000`, `aurdsp 0x385be000`, `amb 0x4190000`, `disp 0xf190000`, `med 0x3d190000`, `inf` removed (`gpu 0x34c00000` unchanged) |
 | EdgeTPU | `buenos`: 2 regions, 10 host SIDs, 20 MiB `tpu_fw` | `santafe`: 5 regions, host SIDs `0x00/0x10/0x40/0x80/0x90`, 3 guest mailboxes (`0x36514000/8000/c000`), 10 MiB host + 3 x 2 MiB guest firmware |
 | Preserved | `gcip-dma-window 0x84000000 + 0xf7bf00000`, IIF tables `0xa1360000`/`0xa1380000`, GXP carveouts, `gpu_fw@b9f00000` | unchanged |
 | Aurora DSP | `gxp-lga`, 3 cores, top OPP 1065.6 MHz | `gxp-mbu`, 2 cores (`core0`, `core1`), top OPP 1190.4 MHz, `aurdsp_smmu` SID `0x0` |
 | GPU / GSA | 8 GPU regions, `gpu_pf_state@34813000`, GSA SID `0x8201` | 3 regions (`rgx`, `mba_glue`, `mba_client`), `gpu_pf_state@34812000`, GSA SID `0x8701`, `gsa-gme` `0x7b8000` |
+
+### Minimal first boot (`mbu-kodiak.dts`)
+
+`mbu-kodiak.dtb` has only what a kernel needs to reach an initramfs: 7 CPUs, PSCI, GICv3, the arch timer, `serial0` and ramoops. Nothing in it depends on the CPM firmware, which has no driver yet. **It has not been booted on hardware.**
+
+- **Log:** ramoops at `0x95200000` is the main one (2 MiB console, 2 MiB pmsg). `malibu_path_c.config` builds pstore in for this. The bootloader leaves the UART console off, so the UART may turn out to be unclocked. If the boot stops before anything reaches ramoops, try without `earlycon`.
+- **DRAM:** `memory@80000000` is an empty placeholder. The bootloader fills it in and adds the other banks.
+- **Open questions:** whether the bootloader accepts this DTB, and whether it leaves a watchdog running. A watchdog would reset the phone, because the kernel has no driver for it.
+
+### SGIA interrupt aggregators (`drivers/irqchip/irq-google-sgia.c`)
+
+On Malibu the SMMU and PMCG interrupts do not reach the GIC directly. They go through `google,pulse-sgia` and `google,level-sgia` blocks, which merge up to 32 lines each and are chained up to three deep. `CONFIG_GOOGLE_SGIA_IRQ` drives both types.
+
+`mbu.dtsi` has the 41 aggregators between the GIC and the 6 SMMUs and 33 PMCGs. The 34th PMCG (`gpca`) has no interrupt in the stock DT. The aggregators, SMMUs and PMCGs are all disabled: most sit in a power domain that only the CPM firmware can turn on, and an access while it is off is fatal.
 
 ### Retail `work_mode=mcu` vs `direct`
 
@@ -46,16 +60,16 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 
 Path C runs the mainline `arm-smmu-v3` driver and the SMMUv3 PMCG PMU from non-secure EL1, with no pKVM hypervisor taking the SMMUs over for host Stage-2. It does not touch `PA 0x38a04004`.
 
-**Boot DTB prerequisite.** Path C supplies a kernel and a config fragment only. It does not ship a Malibu boot DTB. `mbu.dtsi` is a Stage 2 topology scaffold: no board `.dts` includes it, and its `arm,smmu-v3` and `arm,smmu-v3-pmcg` nodes are `status = "disabled"` with no interrupt, clock or power-domain wiring. The in-tree topology therefore cannot produce SMMU or PMCG devices. With `fastboot boot`, the kernel uses whatever DTB the bootloader passes, which is normally the stock `vendor_boot` Malibu DTB. You can also supply a complete board DTB. Either way, the SMMU and PMCG checks in step 4 apply only if the active DTB has:
+**Boot DTB prerequisite.** Path C supplies a kernel and a config fragment only. The in-tree `mbu-kodiak.dtb` cannot produce SMMU or PMCG devices: its `arm,smmu-v3` and `arm,smmu-v3-pmcg` nodes, and the interrupt aggregators they need, are `status = "disabled"` with no power domains. With `fastboot boot`, the kernel uses whatever DTB the bootloader passes, which is normally the stock `vendor_boot` Malibu DTB. You can also supply a complete board DTB. Either way, the SMMU and PMCG checks in step 4 apply only if the active DTB has:
 
 - enabled (`okay`) `arm,smmu-v3` MMU-700 nodes with their interrupt or MSI routing, clocks and power domains; and
 - for the PMCG check, enabled `arm,smmu-v3-pmcg` nodes with their own interrupt routing.
 
-The in-tree PMCG nodes place TCU counter page 1 at SMMU base `+0x22000` and TBU counter page 1 at TBU base `+0x12000` (`+0x10000` above page 0), matching the MMU-700 layout used when `SMMU_PMCG_CFGR.RELOC_CTRS` is set. TCU page 1 lies beyond the `0x20000` (128 KiB) TCU window. Confirm on hardware or in the stock DTB that Malibu exposes counter page 1 there, together with interrupt and power-domain routing, before setting any PMCG node to `okay`.
+The in-tree PMCG nodes place TCU counter page 1 at SMMU base `+0x22000` and TBU counter page 1 at TBU base `+0x12000` (`+0x10000` above page 0), matching the MMU-700 layout used when `SMMU_PMCG_CFGR.RELOC_CTRS` is set. TCU page 1 lies beyond the `0x20000` (128 KiB) TCU window. The stock DT describes the same two pages. Describe a PMCG's power domain, and that of each aggregator between it and the GIC, before setting any of them to `okay`.
 
 Stock Malibu DTBs describe the SMMUv3 instances. Whether a given build exposes them through mainline-compatible `arm,smmu-v3` bindings, and whether it includes and enables PMCG nodes, depends on the shipped DTB. If the active DTB lacks these nodes, step 4 tells you nothing about this kernel or its configuration.
 
-1. Build: `make ARCH=arm64 defconfig malibu_path_c.config && make ARCH=arm64 Image.gz`. The fragment sets `ARM_SMMU_V3=y`, `ARM_SMMU_V3_PMU=y`, `GOOGLE_GXP_SCRATCHPAD=y` and `# CONFIG_KVM is not set`.
+1. Build: `make ARCH=arm64 defconfig malibu_path_c.config && make ARCH=arm64 Image.gz`. The fragment sets `ARM_SMMU_V3=y`, `ARM_SMMU_V3_PMU=y`, `GOOGLE_SGIA_IRQ=y`, `GOOGLE_GXP_SCRATCHPAD=y`, pstore's ramoops console and `# CONFIG_KVM is not set`.
 2. Package the kernel into a boot image using the same header version as the device's stock boot image. Append `id_aa64mmfr1.vh=0` to the command line so the kernel stays at EL1 under the EL2 hyp stub. For measurement runs, also append `arm64.nomte`.
 3. RAM-boot it on an owned, bootloader-unlocked device with `fastboot boot <image>`. Never `fastboot flash`; a reboot returns to the stock slot. The kernel runs on the bootloader-supplied DTB (see the boot DTB prerequisite above).
 4. Check the result:

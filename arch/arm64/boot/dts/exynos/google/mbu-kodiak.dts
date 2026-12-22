@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Google Pixel 11 series (kodiak, Tensor G6): minimal first-boot board file.
+ *
+ * Enough to reach an initramfs: CPUs, PSCI, GIC, timer, UART and ramoops.
+ * Nothing here depends on the CPM firmware, so nothing waits for a driver that
+ * does not exist yet. Not booted on hardware yet.
+ */
+
+/dts-v1/;
+
+#include "mbu.dtsi"
+
+/ {
+	model = "Google Kodiak";
+	compatible = "google,mbu-kodiak", "google,mbu";
+
+	aliases {
+		serial0 = &lsios_uart3;
+	};
+
+	chosen {
+		/*
+		 * The stock kernel also runs with arm64.nomte. Keep it until
+		 * the MTE tag storage is known to be reserved. panic=10
+		 * reboots after a panic, so that the log can be read back from
+		 * ramoops.
+		 *
+		 * The bootloader leaves its own UART console off, so ramoops
+		 * is the main log. Drop earlycon if the boot stops before it
+		 * writes there: the UART may be unclocked.
+		 */
+		bootargs = "earlycon arm64.nomte panic=10";
+		/* The stock DT gives no rate. 115200 is our choice. */
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* Target of the bootloader's debug-policy overlay. */
+	dpm: dpm { };
+
+	/* The bootloader fills in the size and adds the other banks. */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x0>;
+	};
+
+	reserved-memory {
+		/* Same place and layout as in the stock DT. */
+		ramoops@95200000 {
+			compatible = "ramoops";
+			reg = <0x0 0x95200000 0x0 0x400000>;
+			console-size = <0x200000>;
+			no-map;
+			pmsg-size = <0x200000>;
+		};
+	};
+
+	/*
+	 * Values from the stock DT. Earlier Tensor bootloaders pick the base
+	 * DTB by matching these children against the SoC's product id,
+	 * revision and package.
+	 */
+	soc_compatible {
+		B0 {
+			product_id = <0x6>;
+			major = <0x1>;
+			minor = <0x0>;
+			pkg_mode = <0x0>;
+		};
+	};
+};
+
+&lsios_uart3 {
+	status = "okay";
+};
