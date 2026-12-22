@@ -11180,6 +11180,7 @@ F:	Documentation/devicetree/bindings/clock/google,gs201-clock.yaml
 F:	Documentation/devicetree/bindings/clock/google,zuma-clock.yaml
 F:	Documentation/devicetree/bindings/clock/google,zumapro*
 F:	Documentation/devicetree/bindings/devfreq/google,gs201-mif.yaml
+F:	Documentation/devicetree/bindings/interrupt-controller/google,sgia.yaml
 F:	Documentation/devicetree/bindings/phy/google,lga-usb-phy.yaml
 F:	Documentation/devicetree/bindings/phy/google,zuma-pcie-phy.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs101-dtzpc.yaml
@@ -11193,6 +11194,7 @@ F:	drivers/clk/samsung/clk-gs201.c
 F:	drivers/clk/samsung/clk-zuma.c
 F:	drivers/clk/samsung/clk-zumapro.c
 F:	drivers/devfreq/gs201-mif-devfreq.c
+F:	drivers/irqchip/irq-google-sgia.c
 F:	drivers/phy/phy-google-usb.c
 F:	drivers/soc/samsung/gs101-pmu.c
 F:	drivers/soc/samsung/gs201-bcl.c
