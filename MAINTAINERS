@@ -11187,6 +11187,7 @@ F:	Documentation/devicetree/bindings/mailbox/google,mba-ctrl.yaml
 F:	Documentation/devicetree/bindings/npu/google,edgetpu-malibu.yaml
 F:	Documentation/devicetree/bindings/phy/google,lga-usb-phy.yaml
 F:	Documentation/devicetree/bindings/phy/google,zuma-pcie-phy.yaml
+F:	Documentation/devicetree/bindings/power/google,mbu-gpu-core-logic-pd.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs101-dtzpc.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs101-pmu.yaml
 F:	Documentation/devicetree/bindings/soc/google/google,gs101-pmu-intr-gen.yaml
