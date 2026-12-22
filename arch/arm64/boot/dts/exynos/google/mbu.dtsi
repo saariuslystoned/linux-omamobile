@@ -18,12 +18,13 @@
  *
  * The CPU, PSCI, timer and GIC nodes and the reserved-memory carveouts are
  * live, and a board file may enable the UART. Every other device node is
- * disabled. The SMMUs and their PMCGs have their interrupts described, but no
- * device has its power domain or clocks yet. Those belong to the CPM firmware.
- * There is a driver for its mailboxes, but none for its power domains. Do not
- * enable a node before its power domain is described: SMMU, interrupt
- * aggregator, GPU and accelerator MMIO is only reachable while its power domain
- * is on.
+ * disabled.
+ *
+ * SMMU, interrupt aggregator, GPU and accelerator MMIO is only reachable while
+ * its power domain is on. The CPM firmware switches these domains, so a node
+ * with power-domains also needs the CPM and its mailboxes enabled. The nodes
+ * have the same power domains as in the stock DT, except lsios_uart3. The
+ * clocks are not described yet.
  *
  * Notice:
  * - No proprietary firmware blobs, serial numbers, IMEIs, or MAC addresses.
@@ -31,6 +32,7 @@
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/power/google,mbu-cpm.h>
 
 / {
 	compatible = "google,mbu";
@@ -489,6 +491,8 @@
 	/*
 	 * CPM power-management firmware. The first 8 channels are the slots of
 	 * its request queue, the others are the slots of its response queue.
+	 *
+	 * It is also the provider of the SoC's power domains.
 	 */
 	cpm: cpm {
 		compatible = "google,mbu-cpm";
@@ -498,6 +502,7 @@
 			 <&cpm_req_mba 6>, <&cpm_req_mba 7>,
 			 <&cpm_resp_mba 0>, <&cpm_resp_mba 1>,
 			 <&cpm_resp_mba 2>, <&cpm_resp_mba 3>;
+		#power-domain-cells = <1>;
 		status = "disabled";
 	};
 
@@ -527,8 +532,10 @@
 		 * reg entry. (+0x12000 is TBU PMCG page 1, relative to a TBU
 		 * base, not the TCU.) Page 1 lies beyond the 0x20000 (128 KiB)
 		 * TCU window described above. The stock DT has the same two
-		 * pages on every PMCG. Keep this node and its sibling TCU/TBU
-		 * PMCG nodes disabled until their power domains are described.
+		 * pages on every PMCG. It has no power domain for the PMCGs of
+		 * amb_smmu, disp_smmu and med_smmu, although some of their TBUs
+		 * belong to a block that has one. Find out before enabling
+		 * them.
 		 */
 		amb_smmu_pmcg: pmu@4192000 {
 			compatible = "arm,smmu-v3-pmcg";
@@ -605,9 +612,9 @@
 		 * enter through a pulse-sgia, which may feed one or two level-sgia
 		 * blocks. "multicast" is the stock name for some level-sgia blocks.
 		 *
-		 * In the stock DT every aggregator has a power domain, except the
-		 * fabstby, fabdisp, fabmed, gsa, cpuacc and aoss ones. Add it
-		 * before enabling the node: access while it is off is fatal.
+		 * Every aggregator has a power domain, except the fabstby,
+		 * fabdisp, fabmed, gsa, cpuacc and aoss ones, which have none
+		 * in the stock DT.
 		 */
 		fabstby_pulse_aggr_0: interrupt-controller@4371000 {
 			compatible = "google,pulse-sgia";
@@ -625,6 +632,7 @@
 			interrupt-controller;
 			interrupt-parent = <&pcie_level_aggr_1>;
 			interrupts = <0>;
+			power-domains = <&cpm MBU_CPM_PD_PCIE>;
 			status = "disabled";
 		};
 
@@ -634,6 +642,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 476 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_PCIE>;
 			status = "disabled";
 		};
 
@@ -697,6 +706,7 @@
 			interrupt-controller;
 			interrupt-parent = <&hsion_level_aggr_1>;
 			interrupts = <1>;
+			power-domains = <&cpm MBU_CPM_PD_HSIO_N>;
 			status = "disabled";
 		};
 
@@ -706,6 +716,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 356 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_HSIO_N>;
 			status = "disabled";
 		};
 
@@ -803,6 +814,7 @@
 					      <&fabdisp_pulse_aggr_0 14>;
 			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
+			power-domains = <&cpm MBU_CPM_PD_DPU>;
 			status = "disabled";
 		};
 
@@ -856,6 +868,7 @@
 			interrupt-controller;
 			interrupt-parent = <&dpu_level_aggr_0>;
 			interrupts = <1>;
+			power-domains = <&cpm MBU_CPM_PD_DPU>;
 			status = "disabled";
 		};
 
@@ -866,6 +879,7 @@
 			interrupt-controller;
 			interrupt-parent = <&dpu_level_aggr_0>;
 			interrupts = <2>;
+			power-domains = <&cpm MBU_CPM_PD_DPU>;
 			status = "disabled";
 		};
 
@@ -875,6 +889,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_DPU>;
 			status = "disabled";
 		};
 
@@ -885,6 +900,7 @@
 			interrupt-controller;
 			interrupt-parent = <&dpu_multicast_aggr_2>;
 			interrupts = <31>;
+			power-domains = <&cpm MBU_CPM_PD_DPU>;
 			status = "disabled";
 		};
 
@@ -895,6 +911,7 @@
 			interrupt-controller;
 			interrupt-parent = <&dpu_multicast_aggr_3>;
 			interrupts = <3>;
+			power-domains = <&cpm MBU_CPM_PD_DPU>;
 			status = "disabled";
 		};
 
@@ -904,6 +921,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_G2D>;
 			status = "disabled";
 		};
 
@@ -914,19 +932,20 @@
 			interrupt-controller;
 			interrupt-parent = <&g2d_multicast_aggr_0>;
 			interrupts = <14>;
+			power-domains = <&cpm MBU_CPM_PD_G2D>;
 			status = "disabled";
 		};
 
 		/*
-		 * The inner of the GPU's two power domains. It must get the outer
-		 * one, sswrp_gpu, as its parent before it is enabled: access while
-		 * that is off is fatal. The CPM switches it, through the MBFS file
-		 * syspm/clients/vm1/gpu.v.
+		 * The inner of the GPU's two power domains. The outer one is
+		 * its parent, because it has the register: access while that is
+		 * off is fatal.
 		 */
 		gpu_core_logic_pd: power-controller@3480a004 {
 			compatible = "google,mbu-gpu-core-logic-pd";
 			reg = <0x0 0x3480a004 0x0 0x4>;
 			#power-domain-cells = <0>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -946,6 +965,7 @@
 			      <0x0 0x0eb61500 0x0 0x28>;
 			reg-names = "pfsm-ns", "fabric_vote";
 			#clock-cells = <0>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			google,cpm = <&cpm>;
 			/*
 			 * Fabric, MEMSS and GMC level for each GPU level. Level 0
@@ -967,6 +987,7 @@
 			interrupt-controller;
 			interrupt-parent = <&gpu_multicast_aggr_5>;
 			interrupts = <13>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -976,6 +997,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 334 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -988,6 +1010,7 @@
 					      <&gpu_pulse_aggr_1 16>;
 			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -997,6 +1020,7 @@
 			reg = <0x0 0x34c02000 0x0 0x1000>,
 			      <0x0 0x34c22000 0x0 0x1000>;
 			interrupts-extended = <&gpu_pulse_aggr_1 15>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -1006,6 +1030,7 @@
 			reg = <0x0 0x34c42000 0x0 0x1000>,
 			      <0x0 0x34c52000 0x0 0x1000>;
 			interrupts-extended = <&gpu_pulse_aggr_1 3>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -1014,6 +1039,7 @@
 			reg = <0x0 0x34c62000 0x0 0x1000>,
 			      <0x0 0x34c72000 0x0 0x1000>;
 			interrupts-extended = <&gpu_pulse_aggr_1 7>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -1022,6 +1048,7 @@
 			reg = <0x0 0x34c82000 0x0 0x1000>,
 			      <0x0 0x34c92000 0x0 0x1000>;
 			interrupts-extended = <&gpu_pulse_aggr_1 11>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>;
 			status = "disabled";
 		};
 
@@ -1039,6 +1066,8 @@
 			clock-names = "gpu_pf_state";
 			iommus = <&gpu_smmu 0x0>, <&gpu_smmu 0x1>;
 			memory-region = <&gpu_fw_rmem>;
+			power-domains = <&cpm MBU_CPM_PD_GPU>,
+					<&gpu_core_logic_pd>;
 			status = "disabled";
 		};
 
@@ -1056,6 +1085,7 @@
 					      <&tpu_pulse_aggr_0 12>;
 			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
+			power-domains = <&cpm MBU_CPM_PD_TPU>;
 			status = "disabled";
 		};
 
@@ -1065,6 +1095,7 @@
 			reg = <0x0 0x36102000 0x0 0x1000>,
 			      <0x0 0x36122000 0x0 0x1000>;
 			interrupts-extended = <&tpu_pulse_aggr_0 11>;
+			power-domains = <&cpm MBU_CPM_PD_TPU>;
 			status = "disabled";
 		};
 
@@ -1074,6 +1105,7 @@
 			reg = <0x0 0x36142000 0x0 0x1000>,
 			      <0x0 0x36152000 0x0 0x1000>;
 			interrupts-extended = <&tpu_pulse_aggr_0 3>;
+			power-domains = <&cpm MBU_CPM_PD_TPU>;
 			status = "disabled";
 		};
 
@@ -1082,6 +1114,7 @@
 			reg = <0x0 0x36162000 0x0 0x1000>,
 			      <0x0 0x36172000 0x0 0x1000>;
 			interrupts-extended = <&tpu_pulse_aggr_0 7>;
+			power-domains = <&cpm MBU_CPM_PD_TPU>;
 			status = "disabled";
 		};
 
@@ -1092,6 +1125,7 @@
 			interrupt-controller;
 			interrupt-parent = <&tpu_level_aggr_0>;
 			interrupts = <0>;
+			power-domains = <&cpm MBU_CPM_PD_TPU>;
 			status = "disabled";
 		};
 
@@ -1101,6 +1135,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 525 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_TPU>;
 			status = "disabled";
 		};
 
@@ -1153,6 +1188,7 @@
 				 <&tpu_smmu 0x40>, <&tpu_smmu 0x80>,
 				 <&tpu_smmu 0x90>;
 			memory-region = <&tpu_fw_rmem>;
+			power-domains = <&cpm MBU_CPM_PD_TPU>;
 			status = "disabled";
 		};
 
@@ -1162,6 +1198,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 123 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_AURDSP>;
 			status = "disabled";
 		};
 
@@ -1174,6 +1211,7 @@
 					      <&aurora_pulse_aggr_0 21>;
 			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
+			power-domains = <&cpm MBU_CPM_PD_AURDSP>;
 			status = "disabled";
 		};
 
@@ -1183,6 +1221,7 @@
 			reg = <0x0 0x385c0000 0x0 0x1000>,
 			      <0x0 0x385e0000 0x0 0x1000>;
 			interrupts-extended = <&aurora_pulse_aggr_0 20>;
+			power-domains = <&cpm MBU_CPM_PD_AURDSP>;
 			status = "disabled";
 		};
 
@@ -1192,6 +1231,7 @@
 			reg = <0x0 0x38600000 0x0 0x1000>,
 			      <0x0 0x38610000 0x0 0x1000>;
 			interrupts-extended = <&aurora_pulse_aggr_0 8>;
+			power-domains = <&cpm MBU_CPM_PD_AURDSP>;
 			status = "disabled";
 		};
 
@@ -1200,6 +1240,7 @@
 			reg = <0x0 0x38620000 0x0 0x1000>,
 			      <0x0 0x38630000 0x0 0x1000>;
 			interrupts-extended = <&aurora_pulse_aggr_0 12>;
+			power-domains = <&cpm MBU_CPM_PD_AURDSP>;
 			status = "disabled";
 		};
 
@@ -1208,6 +1249,7 @@
 			reg = <0x0 0x38640000 0x0 0x1000>,
 			      <0x0 0x38650000 0x0 0x1000>;
 			interrupts-extended = <&aurora_pulse_aggr_0 16>;
+			power-domains = <&cpm MBU_CPM_PD_AURDSP>;
 			status = "disabled";
 		};
 
@@ -1239,14 +1281,16 @@
 			gxp-secure-data-region = <&gxp_secure_data_rmem>;
 			gxp-mcu-fw-region = <&gxp_mcu_fw_rmem>;
 			operating-points-v2 = <&aurdsp_opp_table>;
+			power-domains = <&cpm MBU_CPM_PD_AURDSP>;
 			status = "disabled";
 		};
 
 		/*
-		 * serial0 in the stock DT. Its clocks, reset and power domain belong to
-		 * the CPM firmware and are left out on purpose: no driver provides them
-		 * yet, so naming them would keep the UART from ever probing. The stock
-		 * DT keeps the power domain always on.
+		 * serial0 in the stock DT. Its clocks, reset and power domain
+		 * belong to the CPM firmware and are left out on purpose: the
+		 * CPM is disabled, so naming them would keep the UART from ever
+		 * probing. The stock DT keeps the power domain always on, and
+		 * the CPM power domain driver does not touch it.
 		 */
 		lsios_uart3: serial@3bdd6000 {
 			compatible = "google,lga-uart", "snps,dw-apb-uart";
@@ -1264,6 +1308,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 376 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_HSIO_S>;
 			status = "disabled";
 		};
 
@@ -1389,6 +1434,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 385 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_ISPBE>;
 			status = "disabled";
 		};
 
@@ -1399,6 +1445,7 @@
 			interrupt-controller;
 			interrupt-parent = <&ispbe_multicast_aggr_2>;
 			interrupts = <26>;
+			power-domains = <&cpm MBU_CPM_PD_ISPBE>;
 			status = "disabled";
 		};
 
@@ -1409,6 +1456,7 @@
 			interrupt-controller;
 			interrupt-parent = <&ispbe_multicast_aggr_2>;
 			interrupts = <27>;
+			power-domains = <&cpm MBU_CPM_PD_ISPBE>;
 			status = "disabled";
 		};
 
@@ -1419,6 +1467,7 @@
 			interrupt-controller;
 			interrupt-parent = <&ispbe_multicast_aggr_2>;
 			interrupts = <28>;
+			power-domains = <&cpm MBU_CPM_PD_ISPBE>;
 			status = "disabled";
 		};
 
@@ -1428,6 +1477,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_GCV>;
 			status = "disabled";
 		};
 
@@ -1438,6 +1488,7 @@
 			interrupt-controller;
 			interrupt-parent = <&gcv_multicast_aggr_2>;
 			interrupts = <18>;
+			power-domains = <&cpm MBU_CPM_PD_GCV>;
 			status = "disabled";
 		};
 
@@ -1448,6 +1499,7 @@
 			interrupt-controller;
 			interrupt-parent = <&gcv_multicast_aggr_2>;
 			interrupts = <19>;
+			power-domains = <&cpm MBU_CPM_PD_GCV>;
 			status = "disabled";
 		};
 
@@ -1457,6 +1509,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 144 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_CODEC_3P>;
 			status = "disabled";
 		};
 
@@ -1467,6 +1520,7 @@
 			interrupt-controller;
 			interrupt-parent = <&codec_3p_multicast_aggr_0>;
 			interrupts = <3>;
+			power-domains = <&cpm MBU_CPM_PD_CODEC_3P>;
 			status = "disabled";
 		};
 
@@ -1477,6 +1531,7 @@
 			interrupt-controller;
 			interrupt-parent = <&codec_3p_multicast_aggr_0>;
 			interrupts = <7>;
+			power-domains = <&cpm MBU_CPM_PD_CODEC_3P>;
 			status = "disabled";
 		};
 
@@ -1487,6 +1542,7 @@
 			interrupt-controller;
 			interrupt-parent = <&ispfe_level_aggr_1>;
 			interrupts = <1>;
+			power-domains = <&cpm MBU_CPM_PD_ISPFE>;
 			status = "disabled";
 		};
 
@@ -1496,6 +1552,7 @@
 			#interrupt-cells = <1>;
 			interrupt-controller;
 			interrupts = <GIC_SPI 392 IRQ_TYPE_LEVEL_HIGH 0>;
+			power-domains = <&cpm MBU_CPM_PD_ISPFE>;
 			status = "disabled";
 		};
 
@@ -1506,6 +1563,7 @@
 			interrupt-controller;
 			interrupt-parent = <&ispfe_multicast_aggr_4>;
 			interrupts = <11>;
+			power-domains = <&cpm MBU_CPM_PD_ISPFE>;
 			status = "disabled";
 		};
 
@@ -1516,6 +1574,7 @@
 			interrupt-controller;
 			interrupt-parent = <&ispfe_multicast_aggr_4>;
 			interrupts = <15>;
+			power-domains = <&cpm MBU_CPM_PD_ISPFE>;
 			status = "disabled";
 		};
 
@@ -1526,6 +1585,7 @@
 			interrupt-controller;
 			interrupt-parent = <&ispfe_multicast_aggr_4>;
 			interrupts = <19>;
+			power-domains = <&cpm MBU_CPM_PD_ISPFE>;
 			status = "disabled";
 		};
 	};
