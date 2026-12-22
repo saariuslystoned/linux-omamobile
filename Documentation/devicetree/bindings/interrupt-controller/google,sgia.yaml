@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/interrupt-controller/google,sgia.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google SGIA interrupt aggregator
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  Google Tensor SoCs from the G6 (Malibu) on use SGIA blocks to merge up to 32
+  interrupt lines into a summary interrupt. The summary goes to the GIC or to a
+  line of another SGIA, so the blocks can be chained.
+
+  There are two types. The level type passes on the state of its input lines.
+  The pulse type latches each pulse on an input line until software clears it.
+  The trigger type of a line follows from the type of the block, so the
+  interrupt specifier has only the line number.
+
+properties:
+  compatible:
+    enum:
+      - google,level-sgia
+      - google,pulse-sgia
+
+  reg:
+    maxItems: 1
+
+  interrupt-controller: true
+
+  "#interrupt-cells":
+    const: 1
+    description: The input line, 0 to 31.
+
+  interrupts:
+    minItems: 1
+    maxItems: 32
+    description:
+      The summary interrupts, active high. Where a block has more than one,
+      any of them can signal any input line.
+
+  power-domains:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - interrupt-controller
+  - "#interrupt-cells"
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    tpu_pulse: interrupt-controller@36311000 {
+        compatible = "google,pulse-sgia";
+        reg = <0x36311000 0x20>;
+        #interrupt-cells = <1>;
+        interrupt-controller;
+        interrupt-parent = <&tpu_level>;
+        interrupts = <0>;
+    };
+
+    tpu_level: interrupt-controller@36311040 {
+        compatible = "google,level-sgia";
+        reg = <0x36311040 0x20>;
+        #interrupt-cells = <1>;
+        interrupt-controller;
+        interrupts = <GIC_SPI 525 IRQ_TYPE_LEVEL_HIGH>;
+    };

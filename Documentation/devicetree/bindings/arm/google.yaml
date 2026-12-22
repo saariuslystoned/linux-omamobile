@@ -60,9 +60,14 @@ properties:
           - enum:
               - google,zumapro-tegu
           - const: google,zumapro
+      - description: Google Tensor G6 (Malibu) boards
+        items:
+          - enum:
+              - google,mbu-kodiak
+          - const: google,mbu
 
   # Bootloader requires an ect node to be present: empty on gs101 and gs201,
-  # with the location of the ECT blob on zuma
+  # with the location of the ECT blob on zuma. Malibu has none.
   ect:
     type: object
     additionalProperties: false
@@ -115,10 +120,16 @@ properties:
         - minor
         - pkg_mode
 
-required:
-  - ect
-
 allOf:
+  - if:
+      properties:
+        compatible:
+          not:
+            contains:
+              const: google,mbu
+    then:
+      required:
+        - ect
   - if:
       properties:
         compatible:

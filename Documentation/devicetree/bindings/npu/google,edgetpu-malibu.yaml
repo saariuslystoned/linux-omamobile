@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/npu/google,edgetpu-malibu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor G6 EdgeTPU
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  The EdgeTPU machine learning accelerator of Google Tensor G6 (Malibu).
+
+properties:
+  compatible:
+    const: google,edgetpu-malibu
+
+  reg:
+    items:
+      - description: accelerator registers
+      - description: power management controller registers
+      - description: kernel control mailbox
+      - description: virtual inference mailbox
+      - description: inter-IP fence mailbox
+
+  reg-names:
+    items:
+      - const: top
+      - const: lpcm
+      - const: kci_mailbox
+      - const: vii_mailbox
+      - const: iif_mailbox
+
+  "#dma-address-cells":
+    const: 1
+
+  "#dma-size-cells":
+    const: 2
+
+  gcip-dma-window:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description:
+      Range of device addresses that the EdgeTPU can use for DMA, as one
+      address cell and two size cells.
+    minItems: 3
+    maxItems: 3
+
+  interrupts:
+    maxItems: 3
+
+  iommus:
+    maxItems: 5
+    description: One stream ID for each of the five host contexts.
+
+  memory-region:
+    maxItems: 1
+    description: Reserved memory for the EdgeTPU firmware.
+
+  power-domains:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - iommus
+  - memory-region
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    edgetpu@36558000 {
+        compatible = "google,edgetpu-malibu";
+        reg = <0x36558000 0x3e9000>,
+              <0x36009000 0xd034>,
+              <0x3650c000 0x2000>,
+              <0x3650e000 0x2000>,
+              <0x36510000 0x2000>;
+        reg-names = "top", "lpcm", "kci_mailbox", "vii_mailbox",
+                    "iif_mailbox";
+        #dma-address-cells = <1>;
+        #dma-size-cells = <2>;
+        gcip-dma-window = <0x84000000 0xf 0x7bf00000>;
+        interrupts = <GIC_SPI 482 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 483 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 484 IRQ_TYPE_LEVEL_HIGH>;
+        iommus = <&tpu_smmu 0x00>, <&tpu_smmu 0x10>, <&tpu_smmu 0x40>,
+                 <&tpu_smmu 0x80>, <&tpu_smmu 0x90>;
+        memory-region = <&tpu_fw_rmem>;
+    };

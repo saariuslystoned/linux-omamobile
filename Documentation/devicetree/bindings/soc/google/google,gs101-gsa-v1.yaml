@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/google/google,gs101-gsa-v1.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google GSA security core behind an MBA mailbox
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  The GSA is the security core of Google Tensor SoCs. It authenticates and
+  loads the firmware of other cores. On Tensor G6 (Malibu) the application
+  processor reaches it through a google,mba-ctrl mailbox, and it reads firmware
+  headers through an SMMU. google,gs201-gsa.yaml covers the SoCs where the
+  mailbox registers belong to the GSA itself.
+
+properties:
+  compatible:
+    const: google,gs101-gsa-v1
+
+  iommus:
+    maxItems: 1
+
+  mboxes:
+    maxItems: 1
+
+  log-region:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Reserved memory that holds the GSA's log.
+
+  mbox-channels:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Number of mailbox channels.
+
+  channel-max-pending-msgs:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Number of messages that can be outstanding on a channel.
+
+required:
+  - compatible
+  - mboxes
+
+additionalProperties: false
+
+examples:
+  - |
+    gsa {
+        compatible = "google,gs101-gsa-v1";
+        iommus = <&amb_smmu 0x8701>;
+        mboxes = <&gsa_ap_0_mba 0>;
+        channel-max-pending-msgs = <1>;
+        log-region = <&gsa_reserved_log>;
+        mbox-channels = <1>;
+    };

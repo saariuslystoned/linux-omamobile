@@ -9,7 +9,7 @@ title: Google Tensor Aurora DSP (GXP) subsystem
 maintainers:
   - Bobby Bones <saariuscrypto@gmail.com>
 
-description:
+description: |
   The Google Tensor Aurora DSP (GXP) accelerator exposes MMIO register banks,
   mailbox apertures, LPM control registers, and reserved DDR firmware regions.
 

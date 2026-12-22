@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Google Tensor G6 (Malibu / google,mbu) Stage 2 clean-room SoC topology.
+ * Google Tensor G6 (Malibu / google,mbu) clean-room SoC description.
  *
- * Encodes the verified Laguna (google,lga) -> Malibu structural deltas for
+ * Holds what a minimal boot needs (CPUs, PSCI, GIC, timer, UART) and encodes the verified Laguna (google,lga) -> Malibu structural deltas for
  * the accelerator, IOMMU and firmware-carveout fabric:
  * - SMMUv3 register windows halved from 0x40000 (256 KiB) to 0x20000
  *   (128 KiB); amb/disp/med/aurdsp controllers renamed or relocated, the
@@ -16,21 +16,293 @@
  *   aurdsp_smmu at 0x385be000 and the top OPP raised to 1190.4 MHz.
  * - GPU 3-region register layout and GSA amb_smmu stream ID 0x8701.
  *
- * The reserved-memory carveouts below are live. Interrupt, clock and
- * power-domain wiring for the device blocks is not described here yet, so
- * every device node is a disabled stub kept for address and stream-ID
- * reference. Do not enable a node before its power domain and
- * interrupts are described: SMMU and accelerator MMIO is only reachable
- * while its power domain is on.
+ * The CPU, PSCI, timer and GIC nodes and the reserved-memory carveouts are
+ * live, and a board file may enable the UART. Every other device node is
+ * disabled. The SMMUs and their PMCGs have their interrupts described, but no
+ * device has its power domain or clocks yet, because those belong to the CPM
+ * firmware and have no driver. Do not enable a node before its power domain
+ * is described: SMMU, interrupt aggregator and accelerator MMIO is only
+ * reachable while its power domain is on.
  *
  * Notice:
  * - No proprietary firmware blobs, serial numbers, IMEIs, or MAC addresses.
  */
 
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
 / {
 	compatible = "google,mbu";
 	#address-cells = <2>;
 	#size-cells = <2>;
+	interrupt-parent = <&gic>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu-map {
+			cluster0 {
+				core0 {
+					cpu = <&cpu0>;
+				};
+
+				core1 {
+					cpu = <&cpu1>;
+				};
+			};
+
+			cluster1 {
+				core0 {
+					cpu = <&cpu2>;
+				};
+
+				core1 {
+					cpu = <&cpu3>;
+				};
+
+				core2 {
+					cpu = <&cpu4>;
+				};
+
+				core3 {
+					cpu = <&cpu5>;
+				};
+			};
+
+			cluster2 {
+				core0 {
+					cpu = <&cpu6>;
+				};
+			};
+		};
+
+		/*
+		 * CPUs 0-5 are Arm C1-Pro (part number 0xd8b) and CPU 6 is a
+		 * C1-Ultra (0xd8c). The kernel reads the type from MIDR_EL1.
+		 */
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0x0>;
+			enable-method = "psci";
+			power-domains = <&cpu0_pd>;
+			power-domain-names = "psci";
+			capacity-dmips-mhz = <779>;
+		};
+
+		cpu1: cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0x100>;
+			enable-method = "psci";
+			power-domains = <&cpu1_pd>;
+			power-domain-names = "psci";
+			capacity-dmips-mhz = <779>;
+		};
+
+		cpu2: cpu@200 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0x200>;
+			enable-method = "psci";
+			power-domains = <&cpu2_pd>;
+			power-domain-names = "psci";
+			capacity-dmips-mhz = <780>;
+		};
+
+		cpu3: cpu@300 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0x300>;
+			enable-method = "psci";
+			power-domains = <&cpu3_pd>;
+			power-domain-names = "psci";
+			capacity-dmips-mhz = <780>;
+		};
+
+		cpu4: cpu@400 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0x400>;
+			enable-method = "psci";
+			power-domains = <&cpu4_pd>;
+			power-domain-names = "psci";
+			capacity-dmips-mhz = <780>;
+		};
+
+		cpu5: cpu@500 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0x500>;
+			enable-method = "psci";
+			power-domains = <&cpu5_pd>;
+			power-domain-names = "psci";
+			capacity-dmips-mhz = <780>;
+		};
+
+		cpu6: cpu@600 {
+			device_type = "cpu";
+			compatible = "arm,armv8";
+			reg = <0x600>;
+			enable-method = "psci";
+			power-domains = <&cpu6_pd>;
+			power-domain-names = "psci";
+			capacity-dmips-mhz = <1024>;
+		};
+
+		idle-states {
+			entry-method = "psci";
+
+			cpu_sleep_0: cpu-sleep-0 {
+				compatible = "arm,idle-state";
+				idle-state-name = "cpu-lit-c2";
+				arm,psci-suspend-param = <0x40000003>;
+				entry-latency-us = <120>;
+				exit-latency-us = <300>;
+				min-residency-us = <1800>;
+				local-timer-stop;
+			};
+
+			cpu_sleep_1: cpu-sleep-1 {
+				compatible = "arm,idle-state";
+				idle-state-name = "cpu-mid-c2";
+				arm,psci-suspend-param = <0x40000003>;
+				entry-latency-us = <120>;
+				exit-latency-us = <300>;
+				min-residency-us = <1600>;
+				local-timer-stop;
+			};
+
+			cpu_sleep_2: cpu-sleep-2 {
+				compatible = "arm,idle-state";
+				idle-state-name = "cpu-big-c2";
+				arm,psci-suspend-param = <0x40000003>;
+				entry-latency-us = <80>;
+				exit-latency-us = <400>;
+				min-residency-us = <1300>;
+				local-timer-stop;
+			};
+		};
+
+		domain-idle-states {
+			cluster0_c3: cluster-sleep-0 {
+				compatible = "domain-idle-state";
+				idle-state-name = "cluster0-c3";
+				arm,psci-suspend-param = <0x40010033>;
+				entry-latency-us = <800>;
+				exit-latency-us = <700>;
+				min-residency-us = <5000>;
+			};
+
+			cluster1_c3: cluster-sleep-1 {
+				compatible = "domain-idle-state";
+				idle-state-name = "cluster1-c3";
+				arm,psci-suspend-param = <0x40010033>;
+				entry-latency-us = <1000>;
+				exit-latency-us = <600>;
+				min-residency-us = <5500>;
+			};
+
+			cluster2_c3: cluster-sleep-2 {
+				compatible = "domain-idle-state";
+				idle-state-name = "cluster2-c3";
+				arm,psci-suspend-param = <0x40010033>;
+				entry-latency-us = <500>;
+				exit-latency-us = <1000>;
+				min-residency-us = <3000>;
+			};
+
+			cluster_c4_lite: cluster-sleep-c4-lite {
+				compatible = "domain-idle-state";
+				idle-state-name = "cluster-c4-lite";
+				arm,psci-suspend-param = <0x40020133>;
+				entry-latency-us = <1800>;
+				exit-latency-us = <2000>;
+				min-residency-us = <10000>;
+			};
+
+			cluster_c4_deep: cluster-sleep-c4-deep {
+				compatible = "domain-idle-state";
+				idle-state-name = "cluster-c4-deep";
+				arm,psci-suspend-param = <0x40020333>;
+				entry-latency-us = <2100>;
+				exit-latency-us = <2300>;
+				min-residency-us = <12000>;
+			};
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+
+		cpu0_pd: power-domain-cpu0 {
+			#power-domain-cells = <0>;
+			power-domains = <&cluster_0_pd>;
+			domain-idle-states = <&cpu_sleep_0>;
+		};
+
+		cpu1_pd: power-domain-cpu1 {
+			#power-domain-cells = <0>;
+			power-domains = <&cluster_0_pd>;
+			domain-idle-states = <&cpu_sleep_0>;
+		};
+
+		cpu2_pd: power-domain-cpu2 {
+			#power-domain-cells = <0>;
+			power-domains = <&cluster_1_pd>;
+			domain-idle-states = <&cpu_sleep_1>;
+		};
+
+		cpu3_pd: power-domain-cpu3 {
+			#power-domain-cells = <0>;
+			power-domains = <&cluster_1_pd>;
+			domain-idle-states = <&cpu_sleep_1>;
+		};
+
+		cpu4_pd: power-domain-cpu4 {
+			#power-domain-cells = <0>;
+			power-domains = <&cluster_1_pd>;
+			domain-idle-states = <&cpu_sleep_1>;
+		};
+
+		cpu5_pd: power-domain-cpu5 {
+			#power-domain-cells = <0>;
+			power-domains = <&cluster_1_pd>;
+			domain-idle-states = <&cpu_sleep_1>;
+		};
+
+		cpu6_pd: power-domain-cpu6 {
+			#power-domain-cells = <0>;
+			power-domains = <&cluster_2_pd>;
+			domain-idle-states = <&cpu_sleep_2>;
+		};
+
+		cluster_0_pd: power-domain-cluster-0 {
+			#power-domain-cells = <0>;
+			power-domains = <&top_cluster_pd>;
+			domain-idle-states = <&cluster0_c3>;
+		};
+
+		cluster_1_pd: power-domain-cluster-1 {
+			#power-domain-cells = <0>;
+			power-domains = <&top_cluster_pd>;
+			domain-idle-states = <&cluster1_c3>;
+		};
+
+		cluster_2_pd: power-domain-cluster-2 {
+			#power-domain-cells = <0>;
+			power-domains = <&top_cluster_pd>;
+			domain-idle-states = <&cluster2_c3>;
+		};
+
+		top_cluster_pd: power-domain-top-cluster {
+			#power-domain-cells = <0>;
+			domain-idle-states = <&cluster_c4_lite>,
+					     <&cluster_c4_deep>;
+		};
+	};
 
 	reserved-memory {
 		#address-cells = <2>;
@@ -234,6 +506,10 @@
 		amb_smmu: iommu@4190000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x04190000 0x0 0x20000>;
+			interrupts-extended = <&fabstby_pulse_aggr_0 15>,
+					      <&fabstby_pulse_aggr_0 17>,
+					      <&fabstby_pulse_aggr_0 22>;
+			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
 			status = "disabled";
 		};
@@ -245,28 +521,28 @@
 		 * SMMUv3 PMU driver accesses the counters through this second
 		 * reg entry. (+0x12000 is TBU PMCG page 1, relative to a TBU
 		 * base, not the TCU.) Page 1 lies beyond the 0x20000 (128 KiB)
-		 * TCU window described above. Keep this node and its sibling
-		 * TCU/TBU PMCG nodes disabled until hardware or a stock Malibu
-		 * DTB confirms counter page 1 exposure together with interrupt
-		 * and power-domain routing.
+		 * TCU window described above. The stock DT has the same two
+		 * pages on every PMCG. Keep this node and its sibling TCU/TBU
+		 * PMCG nodes disabled until their power domains are described.
 		 */
 		amb_smmu_pmcg: pmu@4192000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x04192000 0x0 0x1000>,
 			      <0x0 0x041b2000 0x0 0x1000>;
+			interrupts-extended = <&fabstby_pulse_aggr_0 21>;
 			status = "disabled";
 		};
 
 		/*
 		 * MMU-700 TBU PMCGs for amb_smmu (TBU0..TBU6 at SMMU base +
 		 * 0x40000 + n * 0x20000): page 0 at TBU base + 0x02000, counter
-		 * page 1 at TBU base + 0x12000 (+0x10000 above page 0). Keep
-		 * disabled until page 1, IRQ and power-domain wiring is verified.
+		 * page 1 at TBU base + 0x12000 (+0x10000 above page 0).
 		 */
 		amb_aoss_tbu_pmcg: pmu@41d2000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x041d2000 0x0 0x1000>,
 			      <0x0 0x041e2000 0x0 0x1000>;
+			interrupts-extended = <&aoss_pg_pulse_aggr_0 3>;
 			status = "disabled";
 		};
 
@@ -274,9 +550,11 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x041f2000 0x0 0x1000>,
 			      <0x0 0x04202000 0x0 0x1000>;
+			interrupts-extended = <&gsa_pulse_aggr_2 0>;
 			status = "disabled";
 		};
 
+		/* Also disabled in the stock DT, which gives it no interrupt. */
 		amb_gpca_tbu_pmcg: pmu@4212000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x04212000 0x0 0x1000>,
@@ -288,6 +566,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x04232000 0x0 0x1000>,
 			      <0x0 0x04242000 0x0 0x1000>;
+			interrupts-extended = <&cpuacc_pulse_aggr_0 7>;
 			status = "disabled";
 		};
 
@@ -295,6 +574,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x04252000 0x0 0x1000>,
 			      <0x0 0x04262000 0x0 0x1000>;
+			interrupts-extended = <&hsios_pulse_aggr_2 25>;
 			status = "disabled";
 		};
 
@@ -302,6 +582,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x04272000 0x0 0x1000>,
 			      <0x0 0x04282000 0x0 0x1000>;
+			interrupts-extended = <&hsion_pulse_aggr_2 28>;
 			status = "disabled";
 		};
 
@@ -309,6 +590,45 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x04292000 0x0 0x1000>,
 			      <0x0 0x042a2000 0x0 0x1000>;
+			interrupts-extended = <&pcie_pulse_aggr_2 18>;
+			status = "disabled";
+		};
+
+		/*
+		 * SGIA interrupt aggregators: only the ones between the SMMUs or
+		 * PMCGs and the GIC. SMMU and PMCG interrupts are pulses, so they
+		 * enter through a pulse-sgia, which may feed one or two level-sgia
+		 * blocks. "multicast" is the stock name for some level-sgia blocks.
+		 *
+		 * In the stock DT every aggregator has a power domain, except the
+		 * fabstby, fabdisp, fabmed, gsa, cpuacc and aoss ones. Add it
+		 * before enabling the node: access while it is off is fatal.
+		 */
+		fabstby_pulse_aggr_0: interrupt-controller@4371000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x04371000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 244 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		pcie_pulse_aggr_2: interrupt-controller@49b0000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x049b0000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&pcie_level_aggr_1>;
+			interrupts = <0>;
+			status = "disabled";
+		};
+
+		pcie_level_aggr_1: interrupt-controller@49b00a0 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x049b00a0 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 476 IRQ_TYPE_LEVEL_HIGH 0>;
 			status = "disabled";
 		};
 
@@ -318,15 +638,98 @@
 			status = "disabled";
 		};
 
-		/*
-		 * The mailbox interrupt is GIC SPI 0x150, level high. Add it once
-		 * this file describes the GIC; there is no interrupt parent yet.
-		 */
 		gsa_ap_0_mba: mailbox@5a10000 {
 			compatible = "google,mba-ctrl";
 			reg = <0x0 0x05a10000 0x0 0x1000>;
+			interrupts = <GIC_SPI 336 IRQ_TYPE_LEVEL_HIGH 0>;
 			#mbox-cells = <1>;
 			google,syscon-phandle = <&gsa_mba_syscon 0>;
+			status = "disabled";
+		};
+
+		gsa_pulse_aggr_2: interrupt-controller@5a1a000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x05a1a000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&gsa_level_aggr_1>;
+			interrupts = <0>;
+			status = "disabled";
+		};
+
+		gsa_level_aggr_1: interrupt-controller@5a1a040 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x05a1a040 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 344 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		cpuacc_pulse_aggr_0: interrupt-controller@91c2000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x091c2000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 554 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		/* The stock DT describes no ITS. */
+		gic: interrupt-controller@9228000 {
+			compatible = "arm,gic-v3";
+			reg = <0x0 0x09228000 0x0 0x10000>,
+			      <0x0 0x092a8000 0x0 0x200000>;
+			#interrupt-cells = <4>;
+			interrupt-controller;
+			interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH 0>;
+		};
+
+		hsion_pulse_aggr_2: interrupt-controller@a1cd000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x0a1cd000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&hsion_level_aggr_1>;
+			interrupts = <1>;
+			status = "disabled";
+		};
+
+		hsion_level_aggr_1: interrupt-controller@a1cd0a0 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x0a1cd0a0 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 356 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		aoss_pg_pulse_aggr_0: interrupt-controller@d856000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x0d856000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&aoss_aon_multicast_aggr_8>;
+			interrupts = <0>, <1>, <2>, <3>, <4>, <5>, <6>;
+			status = "disabled";
+		};
+
+		aoss_aon_multicast_aggr_8: interrupt-controller@e6020a0 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x0e6020a0 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&aoss_aon_level_aggr_1>;
+			interrupts = <3>;
+			status = "disabled";
+		};
+
+		aoss_aon_level_aggr_1: interrupt-controller@e6020c0 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x0e6020c0 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 23 IRQ_TYPE_LEVEL_HIGH 0>;
 			status = "disabled";
 		};
 
@@ -342,18 +745,20 @@
 		disp_smmu: iommu@f190000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x0f190000 0x0 0x20000>;
+			interrupts-extended = <&fabdisp_pulse_aggr_0 7>,
+					      <&fabdisp_pulse_aggr_0 9>,
+					      <&fabdisp_pulse_aggr_0 14>;
+			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
 			status = "disabled";
 		};
 
-		/*
-		 * TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg.
-		 * Page 1 exposure on Malibu is unverified; keep disabled.
-		 */
+		/* TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg. */
 		disp_smmu_pmcg: pmu@f192000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x0f192000 0x0 0x1000>,
 			      <0x0 0x0f1b2000 0x0 0x1000>;
+			interrupts-extended = <&fabdisp_pulse_aggr_0 13>;
 			status = "disabled";
 		};
 
@@ -362,6 +767,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x0f1d2000 0x0 0x1000>,
 			      <0x0 0x0f1e2000 0x0 0x1000>;
+			interrupts-extended = <&dpu_pulse_aggr_7 0>;
 			status = "disabled";
 		};
 
@@ -369,6 +775,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x0f1f2000 0x0 0x1000>,
 			      <0x0 0x0f202000 0x0 0x1000>;
+			interrupts-extended = <&dpu_pulse_aggr_3 0>;
 			status = "disabled";
 		};
 
@@ -376,6 +783,84 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x0f212000 0x0 0x1000>,
 			      <0x0 0x0f222000 0x0 0x1000>;
+			interrupts-extended = <&g2d_pulse_aggr_3 0>;
+			status = "disabled";
+		};
+
+		fabdisp_pulse_aggr_0: interrupt-controller@f371000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x0f371000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 232 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		dpu_multicast_aggr_2: interrupt-controller@f46e040 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x0f46e040 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&dpu_level_aggr_0>;
+			interrupts = <1>;
+			status = "disabled";
+		};
+
+		dpu_multicast_aggr_3: interrupt-controller@f46e060 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x0f46e060 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&dpu_level_aggr_0>;
+			interrupts = <2>;
+			status = "disabled";
+		};
+
+		dpu_level_aggr_0: interrupt-controller@f46e080 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x0f46e080 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 229 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		dpu_pulse_aggr_3: interrupt-controller@f78f100 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x0f78f100 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&dpu_multicast_aggr_2>;
+			interrupts = <31>;
+			status = "disabled";
+		};
+
+		dpu_pulse_aggr_7: interrupt-controller@f78f180 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x0f78f180 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&dpu_multicast_aggr_3>;
+			interrupts = <3>;
+			status = "disabled";
+		};
+
+		g2d_multicast_aggr_0: interrupt-controller@f822000 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x0f822000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		g2d_pulse_aggr_3: interrupt-controller@f9d00a0 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x0f9d00a0 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&g2d_multicast_aggr_0>;
+			interrupts = <14>;
 			status = "disabled";
 		};
 
@@ -398,22 +883,43 @@
 			status = "disabled";
 		};
 
+		gpu_pulse_aggr_1: interrupt-controller@34896000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x34896000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&gpu_multicast_aggr_5>;
+			interrupts = <13>;
+			status = "disabled";
+		};
+
+		gpu_multicast_aggr_5: interrupt-controller@34896020 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x34896020 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 334 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
 		/* Base unchanged; stream IDs 0x0 and 0x1 preserved. */
 		gpu_smmu: iommu@34c00000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x34c00000 0x0 0x20000>;
+			interrupts-extended = <&gpu_pulse_aggr_1 19>,
+					      <&gpu_pulse_aggr_1 17>,
+					      <&gpu_pulse_aggr_1 16>;
+			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
 			status = "disabled";
 		};
 
-		/*
-		 * TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg.
-		 * Page 1 exposure on Malibu is unverified; keep disabled.
-		 */
+		/* TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg. */
 		gpu_smmu_pmcg: pmu@34c02000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x34c02000 0x0 0x1000>,
 			      <0x0 0x34c22000 0x0 0x1000>;
+			interrupts-extended = <&gpu_pulse_aggr_1 15>;
 			status = "disabled";
 		};
 
@@ -422,6 +928,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x34c42000 0x0 0x1000>,
 			      <0x0 0x34c52000 0x0 0x1000>;
+			interrupts-extended = <&gpu_pulse_aggr_1 3>;
 			status = "disabled";
 		};
 
@@ -429,6 +936,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x34c62000 0x0 0x1000>,
 			      <0x0 0x34c72000 0x0 0x1000>;
+			interrupts-extended = <&gpu_pulse_aggr_1 7>;
 			status = "disabled";
 		};
 
@@ -436,6 +944,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x34c82000 0x0 0x1000>,
 			      <0x0 0x34c92000 0x0 0x1000>;
+			interrupts-extended = <&gpu_pulse_aggr_1 11>;
 			status = "disabled";
 		};
 
@@ -465,18 +974,20 @@
 		tpu_smmu: iommu@36100000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x36100000 0x0 0x20000>;
+			interrupts-extended = <&tpu_pulse_aggr_0 15>,
+					      <&tpu_pulse_aggr_0 13>,
+					      <&tpu_pulse_aggr_0 12>;
+			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
 			status = "disabled";
 		};
 
-		/*
-		 * TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg.
-		 * Page 1 exposure on Malibu is unverified; keep disabled.
-		 */
+		/* TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg. */
 		tpu_smmu_pmcg: pmu@36102000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x36102000 0x0 0x1000>,
 			      <0x0 0x36122000 0x0 0x1000>;
+			interrupts-extended = <&tpu_pulse_aggr_0 11>;
 			status = "disabled";
 		};
 
@@ -485,6 +996,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x36142000 0x0 0x1000>,
 			      <0x0 0x36152000 0x0 0x1000>;
+			interrupts-extended = <&tpu_pulse_aggr_0 3>;
 			status = "disabled";
 		};
 
@@ -492,6 +1004,26 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x36162000 0x0 0x1000>,
 			      <0x0 0x36172000 0x0 0x1000>;
+			interrupts-extended = <&tpu_pulse_aggr_0 7>;
+			status = "disabled";
+		};
+
+		tpu_pulse_aggr_0: interrupt-controller@36311000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x36311000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&tpu_level_aggr_0>;
+			interrupts = <0>;
+			status = "disabled";
+		};
+
+		tpu_level_aggr_0: interrupt-controller@36311040 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x36311040 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 525 IRQ_TYPE_LEVEL_HIGH 0>;
 			status = "disabled";
 		};
 
@@ -547,22 +1079,33 @@
 			status = "disabled";
 		};
 
+		aurora_pulse_aggr_0: interrupt-controller@38061000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x38061000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 123 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
 		/* Laguna aur_smmu@385c0000, renamed and moved down 0x2000. */
 		aurdsp_smmu: iommu@385be000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x385be000 0x0 0x20000>;
+			interrupts-extended = <&aurora_pulse_aggr_0 24>,
+					      <&aurora_pulse_aggr_0 22>,
+					      <&aurora_pulse_aggr_0 21>;
+			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
 			status = "disabled";
 		};
 
-		/*
-		 * TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg.
-		 * Page 1 exposure on Malibu is unverified; keep disabled.
-		 */
+		/* TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg. */
 		aurdsp_smmu_pmcg: pmu@385c0000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x385c0000 0x0 0x1000>,
 			      <0x0 0x385e0000 0x0 0x1000>;
+			interrupts-extended = <&aurora_pulse_aggr_0 20>;
 			status = "disabled";
 		};
 
@@ -571,6 +1114,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x38600000 0x0 0x1000>,
 			      <0x0 0x38610000 0x0 0x1000>;
+			interrupts-extended = <&aurora_pulse_aggr_0 8>;
 			status = "disabled";
 		};
 
@@ -578,6 +1122,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x38620000 0x0 0x1000>,
 			      <0x0 0x38630000 0x0 0x1000>;
+			interrupts-extended = <&aurora_pulse_aggr_0 12>;
 			status = "disabled";
 		};
 
@@ -585,6 +1130,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x38640000 0x0 0x1000>,
 			      <0x0 0x38650000 0x0 0x1000>;
+			interrupts-extended = <&aurora_pulse_aggr_0 16>;
 			status = "disabled";
 		};
 
@@ -620,6 +1166,31 @@
 		};
 
 		/*
+		 * serial0 in the stock DT. Its clocks, reset and power domain belong to
+		 * the CPM firmware and are left out on purpose: no driver provides them
+		 * yet, so naming them would keep the UART from ever probing. The stock
+		 * DT keeps the power domain always on.
+		 */
+		lsios_uart3: serial@3bdd6000 {
+			compatible = "google,lga-uart", "snps,dw-apb-uart";
+			reg = <0x0 0x3bdd6000 0x0 0x100>;
+			clock-frequency = <200000000>;
+			interrupts = <GIC_SPI 400 IRQ_TYPE_LEVEL_HIGH 0>;
+			reg-io-width = <4>;
+			reg-shift = <2>;
+			status = "disabled";
+		};
+
+		hsios_pulse_aggr_2: interrupt-controller@3c272000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3c272000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 376 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		/*
 		 * Laguna ispfe_smmu@fd00000, renamed and relocated.
 		 *
 		 * Do not add dma-coherent: stage-1 table walks do not snoop the
@@ -628,18 +1199,20 @@
 		med_smmu: iommu@3d190000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x3d190000 0x0 0x20000>;
+			interrupts-extended = <&fabmed_pulse_aggr_0 9>,
+					      <&fabmed_pulse_aggr_0 11>,
+					      <&fabmed_pulse_aggr_0 16>;
+			interrupt-names = "eventq", "gerror", "priq";
 			#iommu-cells = <1>;
 			status = "disabled";
 		};
 
-		/*
-		 * TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg.
-		 * Page 1 exposure on Malibu is unverified; keep disabled.
-		 */
+		/* TCU PMCG pages at +0x02000 / +0x22000, as for amb_smmu_pmcg. */
 		med_smmu_pmcg: pmu@3d192000 {
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d192000 0x0 0x1000>,
 			      <0x0 0x3d1b2000 0x0 0x1000>;
+			interrupts-extended = <&fabmed_pulse_aggr_0 15>;
 			status = "disabled";
 		};
 
@@ -648,6 +1221,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d1d2000 0x0 0x1000>,
 			      <0x0 0x3d1e2000 0x0 0x1000>;
+			interrupts-extended = <&ispfe_pulse_aggr_9 0>;
 			status = "disabled";
 		};
 
@@ -655,6 +1229,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d1f2000 0x0 0x1000>,
 			      <0x0 0x3d202000 0x0 0x1000>;
+			interrupts-extended = <&ispfe_pulse_aggr_10 0>;
 			status = "disabled";
 		};
 
@@ -662,6 +1237,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d212000 0x0 0x1000>,
 			      <0x0 0x3d222000 0x0 0x1000>;
+			interrupts-extended = <&ispfe_pulse_aggr_11 0>;
 			status = "disabled";
 		};
 
@@ -669,6 +1245,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d232000 0x0 0x1000>,
 			      <0x0 0x3d242000 0x0 0x1000>;
+			interrupts-extended = <&ispbe_pulse_aggr_14 0>;
 			status = "disabled";
 		};
 
@@ -676,6 +1253,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d252000 0x0 0x1000>,
 			      <0x0 0x3d262000 0x0 0x1000>;
+			interrupts-extended = <&ispbe_pulse_aggr_15 0>;
 			status = "disabled";
 		};
 
@@ -683,6 +1261,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d272000 0x0 0x1000>,
 			      <0x0 0x3d282000 0x0 0x1000>;
+			interrupts-extended = <&ispbe_pulse_aggr_16 0>;
 			status = "disabled";
 		};
 
@@ -690,6 +1269,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d292000 0x0 0x1000>,
 			      <0x0 0x3d2a2000 0x0 0x1000>;
+			interrupts-extended = <&gcv_pulse_aggr_9 0>;
 			status = "disabled";
 		};
 
@@ -697,6 +1277,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d2b2000 0x0 0x1000>,
 			      <0x0 0x3d2c2000 0x0 0x1000>;
+			interrupts-extended = <&gcv_pulse_aggr_10 0>;
 			status = "disabled";
 		};
 
@@ -704,6 +1285,7 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d2d2000 0x0 0x1000>,
 			      <0x0 0x3d2e2000 0x0 0x1000>;
+			interrupts-extended = <&codec_3p_pulse_aggr_3 0>;
 			status = "disabled";
 		};
 
@@ -711,7 +1293,171 @@
 			compatible = "arm,smmu-v3-pmcg";
 			reg = <0x0 0x3d2f2000 0x0 0x1000>,
 			      <0x0 0x3d302000 0x0 0x1000>;
+			interrupts-extended = <&codec_3p_pulse_aggr_7 0>;
 			status = "disabled";
 		};
+
+		fabmed_pulse_aggr_0: interrupt-controller@3d371000 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3d371000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 239 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		ispbe_multicast_aggr_2: interrupt-controller@3d412000 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x3d412000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 385 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		ispbe_pulse_aggr_14: interrupt-controller@3d637060 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3d637060 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&ispbe_multicast_aggr_2>;
+			interrupts = <26>;
+			status = "disabled";
+		};
+
+		ispbe_pulse_aggr_15: interrupt-controller@3d637160 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3d637160 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&ispbe_multicast_aggr_2>;
+			interrupts = <27>;
+			status = "disabled";
+		};
+
+		ispbe_pulse_aggr_16: interrupt-controller@3d637260 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3d637260 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&ispbe_multicast_aggr_2>;
+			interrupts = <28>;
+			status = "disabled";
+		};
+
+		gcv_multicast_aggr_2: interrupt-controller@3d812000 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x3d812000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		gcv_pulse_aggr_9: interrupt-controller@3d8a4060 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3d8a4060 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&gcv_multicast_aggr_2>;
+			interrupts = <18>;
+			status = "disabled";
+		};
+
+		gcv_pulse_aggr_10: interrupt-controller@3d8a4160 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3d8a4160 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&gcv_multicast_aggr_2>;
+			interrupts = <19>;
+			status = "disabled";
+		};
+
+		codec_3p_multicast_aggr_0: interrupt-controller@3da6a000 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x3da6a000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 144 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		codec_3p_pulse_aggr_3: interrupt-controller@3da700c0 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3da700c0 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&codec_3p_multicast_aggr_0>;
+			interrupts = <3>;
+			status = "disabled";
+		};
+
+		codec_3p_pulse_aggr_7: interrupt-controller@3da700e0 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3da700e0 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&codec_3p_multicast_aggr_0>;
+			interrupts = <7>;
+			status = "disabled";
+		};
+
+		ispfe_multicast_aggr_4: interrupt-controller@3e063000 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x3e063000 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&ispfe_level_aggr_1>;
+			interrupts = <1>;
+			status = "disabled";
+		};
+
+		ispfe_level_aggr_1: interrupt-controller@3e063040 {
+			compatible = "google,level-sgia";
+			reg = <0x0 0x3e063040 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts = <GIC_SPI 392 IRQ_TYPE_LEVEL_HIGH 0>;
+			status = "disabled";
+		};
+
+		ispfe_pulse_aggr_9: interrupt-controller@3e3a0120 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3e3a0120 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&ispfe_multicast_aggr_4>;
+			interrupts = <11>;
+			status = "disabled";
+		};
+
+		ispfe_pulse_aggr_10: interrupt-controller@3e3a0140 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3e3a0140 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&ispfe_multicast_aggr_4>;
+			interrupts = <15>;
+			status = "disabled";
+		};
+
+		ispfe_pulse_aggr_11: interrupt-controller@3e3a0160 {
+			compatible = "google,pulse-sgia";
+			reg = <0x0 0x3e3a0160 0x0 0x20>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupt-parent = <&ispfe_multicast_aggr_4>;
+			interrupts = <19>;
+			status = "disabled";
+		};
+	};
+	timer {
+		compatible = "arm,armv8-timer";
+		/* secure, non-secure, virtual, hypervisor PPIs */
+		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_LOW 0>,
+			     <GIC_PPI 14 IRQ_TYPE_LEVEL_LOW 0>,
+			     <GIC_PPI 11 IRQ_TYPE_LEVEL_LOW 0>,
+			     <GIC_PPI 10 IRQ_TYPE_LEVEL_LOW 0>;
 	};
 };
