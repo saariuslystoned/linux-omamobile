@@ -66,6 +66,19 @@ config EXYNOS_MBOX
 	  is ignored and the mailbox controller acts as a doorbell that raises
 	  the interrupt to the ACPM firmware.
 
+config GOOGLE_MBA_CTRL
+	tristate "Google MBA mailbox"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on OF && HAS_IOMEM
+	select MFD_SYSCON
+	help
+	  Mailbox between the application processor and the coprocessors of
+	  Google Tensor SoCs. On Tensor G6 (Malibu) the GSA security core and
+	  the CPM power-management firmware are reached through it.
+
+	  Mailboxes that hold one message and mailboxes that hold a queue are
+	  supported. Doorbells are not.
+
 config IMX_MBOX
 	tristate "i.MX Mailbox"
 	depends on ARCH_MXC || COMPILE_TEST
