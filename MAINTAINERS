@@ -11245,6 +11245,7 @@ F:	include/dt-bindings/clock/google,gs201*
 F:	include/dt-bindings/clock/google,zuma-acpm.h
 F:	include/dt-bindings/clock/google,zuma.h
 F:	include/dt-bindings/clock/google,zumapro*
+F:	include/dt-bindings/power/google,mbu-cpm.h
 F:	include/linux/soc/google/mbu-cpm.h
 K:	[gG]oogle.?[tT]ensor
 

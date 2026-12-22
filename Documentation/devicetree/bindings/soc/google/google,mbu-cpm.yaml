@@ -16,6 +16,9 @@ description: |
   of a queue is a mailbox channel. Requests go into the slots of one mailbox in
   order, and responses come in through the slots of the other.
 
+  The firmware is also the provider of the power domains of the SoC's
+  subsystems.
+
 properties:
   compatible:
     const: google,mbu-cpm
@@ -35,9 +38,16 @@ properties:
       - description: response queue, slot 2
       - description: response queue, slot 3
 
+  "#power-domain-cells":
+    const: 1
+    description:
+      The firmware's number of the power domain. See
+      include/dt-bindings/power/google,mbu-cpm.h.
+
 required:
   - compatible
   - mboxes
+  - "#power-domain-cells"
 
 additionalProperties: false
 
@@ -51,4 +61,5 @@ examples:
                  <&cpm_req_mba 6>, <&cpm_req_mba 7>,
                  <&cpm_resp_mba 0>, <&cpm_resp_mba 1>,
                  <&cpm_resp_mba 2>, <&cpm_resp_mba 3>;
+        #power-domain-cells = <1>;
     };
