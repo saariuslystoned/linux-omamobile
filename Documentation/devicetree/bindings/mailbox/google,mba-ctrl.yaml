@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/mailbox/google,mba-ctrl.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google MBA mailbox
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  The MBA mailbox connects the application processor to a coprocessor of Google
+  Tensor SoCs, such as the GSA security core. Each client has its own register
+  window. A global register block, shared by the clients of one coprocessor, is
+  described as a syscon.
+
+properties:
+  compatible:
+    const: google,mba-ctrl
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  "#mbox-cells":
+    const: 1
+    description: The mailbox channel.
+
+  google,syscon-phandle:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    description: The global register block of the coprocessor's mailboxes.
+    items:
+      - items:
+          - description: phandle of the global register block
+          - description: index of this client in it
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - "#mbox-cells"
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    mailbox@5a10000 {
+        compatible = "google,mba-ctrl";
+        reg = <0x05a10000 0x1000>;
+        #mbox-cells = <1>;
+        interrupts = <GIC_SPI 336 IRQ_TYPE_LEVEL_HIGH>;
+        google,syscon-phandle = <&gsa_mba_syscon 0>;
+    };

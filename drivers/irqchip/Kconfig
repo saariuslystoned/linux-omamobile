@@ -703,6 +703,20 @@ config EXYNOS_IRQ_COMBINER
 	  Say yes here to add support for the IRQ combiner devices embedded
 	  in Samsung Exynos chips.
 
+config GOOGLE_SGIA_IRQ
+	bool "Google SGIA interrupt aggregator"
+	depends on ARM64
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	select IRQ_DOMAIN
+	help
+	  Support for the SGIA interrupt aggregators in Google Tensor SoCs from
+	  the G6 (Malibu) on. Each one merges up to 32 interrupts into one
+	  parent interrupt.
+
+	  On these SoCs the SMMUs, their performance monitors and many other
+	  devices have no direct line to the GIC, so they need this driver to
+	  receive interrupts.
+
 config IRQ_LOONGARCH_CPU
 	bool
 	select GENERIC_IRQ_CHIP
