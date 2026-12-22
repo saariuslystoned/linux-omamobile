@@ -1,4 +1,26 @@
 # SPDX-License-Identifier: GPL-2.0-only
+config GOOGLE_MBU_CPM_PD
+	bool "Google Tensor G6 CPM power domains"
+	depends on GOOGLE_MBU_CPM
+	depends on PM && OF
+	select PM_GENERIC_DOMAINS
+	help
+	  Support for the power domains of the subsystems (SSWRP) of Google
+	  Tensor G6 (Malibu), such as the GPU, the TPU and the display. The CPM
+	  firmware switches them. Without this driver, no device in one of them
+	  can probe.
+
+config GOOGLE_MBU_CPM_PD_KUNIT_TEST
+	bool "KUnit tests for the Tensor G6 CPM power domains" if !KUNIT_ALL_TESTS
+	depends on GOOGLE_MBU_CPM_PD && KUNIT=y
+	default KUNIT_ALL_TESTS
+	help
+	  Tests how the power domains are switched against a model of the
+	  firmware, including one that refuses or does not answer. They need no
+	  hardware.
+
+	  If unsure, say N.
+
 config GOOGLE_MBU_GPU_CORE_LOGIC
 	bool "Google Tensor G6 GPU core logic power domain"
 	depends on ARCH_EXYNOS || COMPILE_TEST
