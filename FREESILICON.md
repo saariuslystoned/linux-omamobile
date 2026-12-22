@@ -22,7 +22,7 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 
 ### Laguna -> Malibu delta (`arch/arm64/boot/dts/exynos/google/mbu.dtsi`)
 
-`mbu.dtsi` is a Stage 2 topology file. Its reserved-memory carveouts are live. Its device nodes are disabled stubs until the interrupt, clock, coherency and power-domain wiring is captured. No board `.dts` includes it yet.
+`mbu.dtsi` is a Stage 2 topology file. Its reserved-memory carveouts are live. Its device nodes are disabled stubs until their interrupt, clock and power-domain wiring is described. No board `.dts` includes it yet.
 
 | Block | Laguna | Malibu |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 | EdgeTPU | `buenos`: 2 regions, 10 host SIDs, 20 MiB `tpu_fw` | `santafe`: 5 regions, host SIDs `0x00/0x10/0x40/0x80/0x90`, 3 guest mailboxes (`0x36514000/8000/c000`), 10 MiB host + 3 x 2 MiB guest firmware |
 | Preserved | `gcip-dma-window 0x84000000 + 0xf7bf00000`, IIF tables `0xa1360000`/`0xa1380000`, GXP carveouts, `gpu_fw@b9f00000` | unchanged |
 | Aurora DSP | `gxp-lga`, 3 cores, top OPP 1065.6 MHz | `gxp-mbu`, 2 cores (`core0`, `core1`), top OPP 1190.4 MHz, `aurdsp_smmu` SID `0x0` |
-| GPU / GSA | 8 GPU regions, `gpu_pf_state@34813000`, GSA SID `0x8201` | 3 regions (`rgx`, `mba_glue`, `mba_client`), `gpu_pf_state@34809000`, GSA SID `0x8701`, `gsa-gme` `0x7b8000` |
+| GPU / GSA | 8 GPU regions, `gpu_pf_state@34813000`, GSA SID `0x8201` | 3 regions (`rgx`, `mba_glue`, `mba_client`), `gpu_pf_state@34812000`, GSA SID `0x8701`, `gsa-gme` `0x7b8000` |
 
 ### Retail `work_mode=mcu` vs `direct`
 

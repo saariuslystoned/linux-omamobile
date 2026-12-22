@@ -36,19 +36,58 @@ EXPECTED_SMMU_TBU_COUNTS = {
     "med_smmu": 10,
 }
 
-EXPECTED_RMEM_NAMES = {
-    "tpu-fw",
-    "guest0-tpu-fw",
-    "guest1-tpu-fw",
-    "guest2-tpu-fw",
-    "iif-wait-table",
-    "iif-signal-table",
-    "gxp-secure-data",
-    "gxp-fw",
-    "gxp-mcu-fw",
-    "gsa-gme",
-    "gsa-reserved-log",
-    "gpu-fw",
+# Fixed-address DRAM carveouts: name -> (base, size). Losing or moving any of
+# these hands firmware-owned memory (EL3, secure OS, AoC, ...) to Linux.
+EXPECTED_RMEM = {
+    "pkvm-guest-firmware": (0x8AF00000, 0xC8000),
+    "cpu-stats-carveout": (0x8B20F000, 0x1000),
+    "gdmc-tracepoint-dma-buff": (0x8B400000, 0x10000),
+    "goog-mba-gdmc-iface-dma-region": (0x8B420000, 0x4000),
+    "goog-bl31-mem-log-buff": (0x8B600000, 0x200000),
+    "cdd-log-reserved": (0x90700000, 0x10000),
+    "debug-kinfo-reserved": (0x90714000, 0x4000),
+    "cdd": (0x91200000, 0x400000),
+    "cdd-header": (0x951F8000, 0x8000),
+    "bldr-log-reserved": (0x95600000, 0x100000),
+    "xhci-dma-dram": (0x97000000, 0x3F4000),
+    "xhci-dma-buffer": (0x973F4000, 0xC000),
+    "tpu-fw": (0xA0000000, 0xA00000),
+    "guest0-tpu-fw": (0xA0A00000, 0x200000),
+    "guest1-tpu-fw": (0xA0C00000, 0x200000),
+    "guest2-tpu-fw": (0xA0E00000, 0x200000),
+    "vpu-fw": (0xA1000000, 0x100000),
+    "iif-wait-table": (0xA1360000, 0x20000),
+    "iif-signal-table": (0xA1380000, 0x20000),
+    "gxp-secure-data": (0xA1400000, 0x900000),
+    "gxp-fw": (0xA1D00000, 0x300000),
+    "gxp-mcu-fw": (0xA2000000, 0x400000),
+    "gsa-gme": (0xA2400000, 0x7B8000),
+    "gsa-reserved-log": (0xA2BB8000, 0x4000),
+    "gpu-fw": (0xB9F00000, 0x2100000),
+    "abl": (0xBE000000, 0x1000000),
+    "aoc": (0xEB000000, 0x4000000),
+    "gc-rmem": (0xF6FCE000, 0x32000),
+    "sec-dram": (0xF7000000, 0x8000000),
+    "bl31-dram": (0xFF000000, 0x168000),
+}
+
+# gpu_pf_state windows: PFSM CTRL/TRIGGER/STATUS, then the "gpu" IRM client
+# window, whose vote trigger is at +0x24 (Laguna: +0x40, span 0x44).
+EXPECTED_PF_STATE_REGS = [(0x34812000, 0xC), (0x0EB61500, 0x28)]
+
+# SMMUs whose stage-1 table walks do not snoop. Mainline uses dma-coherent for
+# queues and walks alike, so setting it would skip PTE cache maintenance.
+NON_COHERENT_WALK_SMMUS = ("disp_smmu", "tpu_smmu", "med_smmu")
+
+EXPECTED_TPU_GUEST_MBOX_REGS = {
+    "tpu_guest0_mbox": [(0x36514000, 0x2000), (0x36516000, 0x2000)],
+    "tpu_guest1_mbox": [(0x36518000, 0x2000), (0x3651A000, 0x2000)],
+    "tpu_guest2_mbox": [(0x3651C000, 0x2000), (0x3651E000, 0x2000)],
+}
+
+EXPECTED_GSA_MBA_REGS = {
+    "gsa_mba_syscon": [(0x05A00000, 0x1000)],
+    "gsa_ap_0_mba": [(0x05A10000, 0x1000)],
 }
 
 
@@ -348,6 +387,20 @@ def check_unit_addr_matches(node: DtNode, expected_base: int) -> None:
         )
 
 
+def check_reg_windows(
+    labels: dict[str, DtNode], label: str, expected: list[tuple[int, int]]
+) -> None:
+    node = labels.get(label)
+    if node is None:
+        raise ValidationError(f"mbu.dtsi: missing {label} node")
+    got = parse_reg_4cell(node)
+    if got != expected:
+        raise ValidationError(
+            f"mbu.dtsi: {label} reg is {[(hex(b), hex(s)) for b, s in got]}, "
+            f"expected {[(hex(b), hex(s)) for b, s in expected]}"
+        )
+
+
 def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
     """Validate arch/arm64/boot/dts/exynos/google/mbu.dtsi invariants."""
     _, root = parse_dts(mbu_text)
@@ -412,11 +465,19 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
         rmem_ranges.append((child.full_name, base, size))
 
     found_rmem_names = {c.name for c in rmem.children}
-    missing_rmem = EXPECTED_RMEM_NAMES - found_rmem_names
+    missing_rmem = set(EXPECTED_RMEM) - found_rmem_names
     if missing_rmem:
         raise ValidationError(
             f"mbu.dtsi: missing expected /reserved-memory nodes: {sorted(missing_rmem)}"
         )
+    for child in rmem.children:
+        expected = EXPECTED_RMEM.get(child.name)
+        got = parse_reg_4cell(child)[0]
+        if expected is not None and got != expected:
+            raise ValidationError(
+                f"mbu.dtsi: /reserved-memory/{child.full_name} is "
+                f"{got[0]:#x}+{got[1]:#x}, expected {expected[0]:#x}+{expected[1]:#x}"
+            )
 
     # Validate /gsa stub is disabled.
     gsa = root.child_by_name("gsa")
@@ -484,6 +545,12 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
             f"mbu.dtsi: SMMU set mismatch: got {sorted(smmu_nodes.keys())}, "
             f"expected {sorted(EXPECTED_SMMU_TBU_COUNTS.keys())}"
         )
+
+    for label in NON_COHERENT_WALK_SMMUS:
+        if "dma-coherent" in labels[label].props:
+            raise ValidationError(
+                f"mbu.dtsi: {label} must not set dma-coherent (non-coherent stage-1 walks)"
+            )
 
     matched_pmcgs: set[str] = set()
     pmcg_page_ranges: list[tuple[str, int, int]] = []
@@ -598,6 +665,17 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
         raise ValidationError("mbu.dtsi: gpu_pf_state reg-names mismatch")
     if parse_u32_cells(pf_state.props.get("#clock-cells")) != [0]:
         raise ValidationError("mbu.dtsi: gpu_pf_state must set #clock-cells = <0>")
+    check_reg_windows(labels, "gpu_pf_state", EXPECTED_PF_STATE_REGS)
+
+    for label, expected_regs in EXPECTED_GSA_MBA_REGS.items():
+        check_reg_windows(labels, label, expected_regs)
+    for label, expected_regs in EXPECTED_TPU_GUEST_MBOX_REGS.items():
+        check_reg_windows(labels, label, expected_regs)
+        if parse_string_list(labels[label].props.get("reg-names")) != [
+            "kci_mailbox",
+            "vii_mailbox",
+        ]:
+            raise ValidationError(f"mbu.dtsi: {label} reg-names mismatch")
 
     return {
         "labels": set(labels.keys()),
@@ -1075,6 +1153,11 @@ def _expect_fail(label: str, fn) -> None:
     raise AssertionError(f"negative self-test did NOT reject mutation: {label}")
 
 
+def drop_dts_node(text: str, label: str) -> str:
+    """Remove a childless labelled node from DTS text."""
+    return re.sub(rf"\b{label}: [^{{]*{{[^}}]*}};", "", text)
+
+
 def run_self_tests(
     mbu_text: str, direct_text: str, optin_text: str, binding_text: str
 ) -> int:
@@ -1212,6 +1295,37 @@ def run_self_tests(
             ),
         ),
     ]
+
+    # Mutations that only touch mbu.dtsi.
+    mbu_mutations: list[tuple[str, str]] = [
+        ("gpu-pf-state-stale-node-name-base", mbu_text.replace("34812000", "34809000")),
+        (
+            "gpu-pf-state-laguna-vote-span",
+            mbu_text.replace("0x0eb61500 0x0 0x28", "0x0eb61500 0x0 0x44"),
+        ),
+        ("bl31-dram-truncated", mbu_text.replace("0xff000000 0x0 0x168000", "0xff000000 0x0 0x100000")),
+        ("sec-dram-dropped", drop_dts_node(mbu_text, "sec_dram")),
+        ("aoc-dropped", drop_dts_node(mbu_text, "aoc_rmem")),
+        (
+            "sec-dram-overlaps-bl31-dram",
+            mbu_text.replace("0xf7000000 0x0 0x8000000", "0xf7000000 0x0 0x8001000"),
+        ),
+        ("gsa-syscon-span-regressed", mbu_text.replace("0x05a00000 0x0 0x1000", "0x05a00000 0x0 0x30")),
+        (
+            "tpu-guest-mailbox-merged",
+            mbu_text.replace("0x36514000 0x0 0x2000", "0x36514000 0x0 0x4000"),
+        ),
+    ]
+    for label in NON_COHERENT_WALK_SMMUS:
+        mbu_mutations.append(
+            (
+                f"{label}-dma-coherent",
+                re.sub(rf"(\b{label}: [^{{]*{{)", r"\1\n\t\t\tdma-coherent;", mbu_text),
+            )
+        )
+    mutations.extend(
+        (name, (text, direct_text, optin_text, binding_text)) for name, text in mbu_mutations
+    )
 
     for name, (mbu_m, dir_m, opt_m, bnd_m) in mutations:
         _expect_fail(name, lambda: run_all_checks(mbu_m, dir_m, opt_m, bnd_m))

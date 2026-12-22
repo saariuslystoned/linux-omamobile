@@ -16,10 +16,10 @@
  *   aurdsp_smmu at 0x385be000 and the top OPP raised to 1190.4 MHz.
  * - GPU 3-region register layout and GSA amb_smmu stream ID 0x8701.
  *
- * The reserved-memory carveouts below are live. Interrupt, clock, coherency
- * and power-domain wiring for the device blocks has not been captured for
- * Malibu yet, so every device node is a disabled stub kept for address and
- * stream-ID reference. Do not enable a node before its power domain and
+ * The reserved-memory carveouts below are live. Interrupt, clock and
+ * power-domain wiring for the device blocks is not described here yet, so
+ * every device node is a disabled stub kept for address and stream-ID
+ * reference. Do not enable a node before its power domain and
  * interrupts are described: SMMU and accelerator MMIO is only reachable
  * while its power domain is on.
  *
@@ -36,6 +36,72 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+
+		/*
+		 * Fixed DRAM used by EL3, the secure OS, the bootloader and
+		 * coprocessor firmware. Linux must not allocate from any of it.
+		 * The ramoops region at 0x95200000 + 0x400000 is left to the board
+		 * file.
+		 */
+		pkvm_guest_firmware: pkvm-guest-firmware@8af00000 {
+			reg = <0x0 0x8af00000 0x0 0xc8000>;
+			no-map;
+		};
+
+		cpu_stats_carveout: cpu-stats-carveout@8b20f000 {
+			reg = <0x0 0x8b20f000 0x0 0x1000>;
+			no-map;
+		};
+
+		gdmc_tracepoint_dma_buff: gdmc-tracepoint-dma-buff@8b400000 {
+			reg = <0x0 0x8b400000 0x0 0x10000>;
+			no-map;
+		};
+
+		goog_mba_gdmc_iface_dma_region: goog-mba-gdmc-iface-dma-region@8b420000 {
+			reg = <0x0 0x8b420000 0x0 0x4000>;
+			no-map;
+		};
+
+		goog_bl31_mem_log_buff: goog-bl31-mem-log-buff@8b600000 {
+			reg = <0x0 0x8b600000 0x0 0x200000>;
+			no-map;
+		};
+
+		cdd_log_reserved: cdd-log-reserved@90700000 {
+			reg = <0x0 0x90700000 0x0 0x10000>;
+			no-map;
+		};
+
+		debug_kinfo_reserved: debug-kinfo-reserved@90714000 {
+			reg = <0x0 0x90714000 0x0 0x4000>;
+			no-map;
+		};
+
+		cdd: cdd@91200000 {
+			reg = <0x0 0x91200000 0x0 0x400000>;
+			no-map;
+		};
+
+		cdd_header: cdd-header@951f8000 {
+			reg = <0x0 0x951f8000 0x0 0x8000>;
+			no-map;
+		};
+
+		bldr_log_reserved: bldr-log-reserved@95600000 {
+			reg = <0x0 0x95600000 0x0 0x100000>;
+			no-map;
+		};
+
+		xhci_dma_dram: xhci-dma-dram@97000000 {
+			reg = <0x0 0x97000000 0x0 0x3f4000>;
+			no-map;
+		};
+
+		xhci_dma_buffer: xhci-dma-buffer@973f4000 {
+			reg = <0x0 0x973f4000 0x0 0xc000>;
+			no-map;
+		};
 
 		/* EdgeTPU: Laguna's unified 20 MiB tpu_fw@9fc00000 is split. */
 		tpu_fw_rmem: tpu-fw@a0000000 {
@@ -55,6 +121,11 @@
 
 		tpu_guest2_fw_rmem: guest2-tpu-fw@a0e00000 {
 			reg = <0x0 0xa0e00000 0x0 0x200000>;
+			no-map;
+		};
+
+		vpu_fw: vpu-fw@a1000000 {
+			reg = <0x0 0xa1000000 0x0 0x100000>;
 			no-map;
 		};
 
@@ -100,6 +171,32 @@
 		/* Preserved from Laguna. */
 		gpu_fw_rmem: gpu-fw@b9f00000 {
 			reg = <0x0 0xb9f00000 0x0 0x2100000>;
+			no-map;
+		};
+
+		abl: abl@be000000 {
+			reg = <0x0 0xbe000000 0x0 0x1000000>;
+			no-map;
+		};
+
+		aoc_rmem: aoc@eb000000 {
+			reg = <0x0 0xeb000000 0x0 0x4000000>;
+			no-map;
+		};
+
+		gc_rmem: gc-rmem@f6fce000 {
+			reg = <0x0 0xf6fce000 0x0 0x32000>;
+			no-map;
+		};
+
+		/* Secure OS and EL3 (BL31) DRAM. */
+		sec_dram: sec-dram@f7000000 {
+			reg = <0x0 0xf7000000 0x0 0x8000000>;
+			no-map;
+		};
+
+		bl31_dram: bl31-dram@ff000000 {
+			reg = <0x0 0xff000000 0x0 0x168000>;
 			no-map;
 		};
 	};
@@ -217,10 +314,14 @@
 
 		gsa_mba_syscon: syscon@5a00000 {
 			compatible = "google,gsa-mba-global", "syscon";
-			reg = <0x0 0x05a00000 0x0 0x30>;
+			reg = <0x0 0x05a00000 0x0 0x1000>;
 			status = "disabled";
 		};
 
+		/*
+		 * The mailbox interrupt is GIC SPI 0x150, level high. Add it once
+		 * this file describes the GIC; there is no interrupt parent yet.
+		 */
 		gsa_ap_0_mba: mailbox@5a10000 {
 			compatible = "google,mba-ctrl";
 			reg = <0x0 0x05a10000 0x0 0x1000>;
@@ -229,7 +330,15 @@
 			status = "disabled";
 		};
 
-		/* Laguna dpu_smmu@ed80000, renamed and relocated. */
+		/*
+		 * Laguna dpu_smmu@ed80000, renamed and relocated.
+		 *
+		 * Do not add dma-coherent, even though the stock DT has it: stock
+		 * also sets non-coherent-ttw, because stage-1 table walks do not
+		 * snoop the CPU caches. Mainline has no such split. It applies
+		 * dma-coherent to queues and table walks alike, and would skip the
+		 * PTE cache maintenance the walker depends on.
+		 */
 		disp_smmu: iommu@f190000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x0f190000 0x0 0x20000>;
@@ -272,13 +381,18 @@
 
 		/*
 		 * PF-state block relocated from Laguna 0x34813000 / 0x5361500.
-		 * Base 0x34809000 matches Malibu DT; reg spans and fabric_vote
-		 * wiring remain pending full FDT property confirmation.
+		 * The stock DT names this node @34809000, but that unit address
+		 * is stale: its reg property and the bound resource in
+		 * /proc/iomem are both at 0x34812000.
+		 *
+		 * fabric_vote is the "gpu" client window of the IRM block. The
+		 * vote trigger moves from +0x40 on Laguna to +0x24 here, so the
+		 * window shrinks from 0x44 to 0x28.
 		 */
-		gpu_pf_state: clock-controller@34809000 {
+		gpu_pf_state: clock-controller@34812000 {
 			compatible = "google,mbu-gpu-pf-state";
-			reg = <0x0 0x34809000 0x0 0xc>,
-			      <0x0 0x0eb61500 0x0 0x44>;
+			reg = <0x0 0x34812000 0x0 0xc>,
+			      <0x0 0x0eb61500 0x0 0x28>;
 			reg-names = "pfsm-ns", "fabric_vote";
 			#clock-cells = <0>;
 			status = "disabled";
@@ -342,7 +456,12 @@
 			status = "disabled";
 		};
 
-		/* Relocated from 0x36200000. */
+		/*
+		 * Relocated from 0x36200000.
+		 *
+		 * Do not add dma-coherent: stage-1 table walks do not snoop the
+		 * CPU caches, as for disp_smmu.
+		 */
 		tpu_smmu: iommu@36100000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x36100000 0x0 0x20000>;
@@ -377,23 +496,29 @@
 		};
 
 		/*
-		 * Guest (VFIO) EdgeTPU mailbox apertures. Stream-ID windows:
-		 * guest0 0x100..0x190, guest1 0x200..0x290, guest2 0x300..0x390.
-		 * The per-guest stream-ID list and aperture span are pending
-		 * capture; the 0x4000 span is bounded by the node stride.
+		 * Guest (VFIO) EdgeTPU mailbox apertures: one KCI and one VII
+		 * window per guest. Stream-ID windows: guest0 0x100..0x190,
+		 * guest1 0x200..0x290, guest2 0x300..0x390. Each guest's firmware
+		 * carveout is the matching guestN-tpu-fw reserved-memory node.
 		 */
 		tpu_guest0_mbox: tpu-mailboxes@36514000 {
-			reg = <0x0 0x36514000 0x0 0x4000>;
+			reg = <0x0 0x36514000 0x0 0x2000>,
+			      <0x0 0x36516000 0x0 0x2000>;
+			reg-names = "kci_mailbox", "vii_mailbox";
 			status = "disabled";
 		};
 
 		tpu_guest1_mbox: tpu-mailboxes@36518000 {
-			reg = <0x0 0x36518000 0x0 0x4000>;
+			reg = <0x0 0x36518000 0x0 0x2000>,
+			      <0x0 0x3651a000 0x0 0x2000>;
+			reg-names = "kci_mailbox", "vii_mailbox";
 			status = "disabled";
 		};
 
 		tpu_guest2_mbox: tpu-mailboxes@3651c000 {
-			reg = <0x0 0x3651c000 0x0 0x4000>;
+			reg = <0x0 0x3651c000 0x0 0x2000>,
+			      <0x0 0x3651e000 0x0 0x2000>;
+			reg-names = "kci_mailbox", "vii_mailbox";
 			status = "disabled";
 		};
 
@@ -494,7 +619,12 @@
 			status = "disabled";
 		};
 
-		/* Laguna ispfe_smmu@fd00000, renamed and relocated. */
+		/*
+		 * Laguna ispfe_smmu@fd00000, renamed and relocated.
+		 *
+		 * Do not add dma-coherent: stage-1 table walks do not snoop the
+		 * CPU caches, as for disp_smmu.
+		 */
 		med_smmu: iommu@3d190000 {
 			compatible = "arm,smmu-v3";
 			reg = <0x0 0x3d190000 0x0 0x20000>;
