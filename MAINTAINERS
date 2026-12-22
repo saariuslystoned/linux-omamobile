@@ -11230,6 +11230,7 @@ F:	drivers/devfreq/gs201-mif-devfreq.c
 F:	drivers/irqchip/irq-google-sgia.c
 F:	drivers/mailbox/google-mba-ctrl.c
 F:	drivers/phy/phy-google-usb.c
+F:	drivers/soc/google/mbu-cpm*
 F:	drivers/soc/samsung/gs101-pmu.c
 F:	drivers/soc/samsung/gs201-bcl.c
 F:	drivers/phy/samsung/phy-gs101-ufs.c
@@ -11242,6 +11243,7 @@ F:	include/dt-bindings/clock/google,gs201*
 F:	include/dt-bindings/clock/google,zuma-acpm.h
 F:	include/dt-bindings/clock/google,zuma.h
 F:	include/dt-bindings/clock/google,zumapro*
+F:	include/linux/soc/google/mbu-cpm.h
 K:	[gG]oogle.?[tT]ensor
 
 GPD FAN DRIVER
