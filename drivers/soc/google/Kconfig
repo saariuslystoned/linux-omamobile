@@ -7,11 +7,13 @@ menu "Google SoC drivers"
 config GOOGLE_GSA
 	tristate "Google GSA mailbox"
 	depends on DEBUG_FS
+	depends on MAILBOX
 	help
 	  The GSA is the security core of Google Tensor SoCs. It authenticates
 	  and loads the firmware of other cores, such as the AoC (the audio
 	  and sensor DSP), and is reached through a mailbox of command and
-	  response registers.
+	  response registers. On Tensor G6 (Malibu) that mailbox needs
+	  GOOGLE_MBA_CTRL as well.
 
 	  This driver gives the AoC driver the GSA's firmware loading and
 	  exposes status queries in debugfs, for bring-up.
