@@ -25,6 +25,8 @@ struct mbu_cpm_opp {
 	bool supported;
 };
 
+typedef void (*mbu_cpm_power_fn)(void *data, u32 domain);
+
 struct mbu_cpm *mbu_cpm_get(struct device *dev);
 
 int mbu_cpm_get_opps(struct mbu_cpm *cpm, const char *domain,
@@ -33,5 +35,7 @@ int mbu_cpm_get_opps(struct mbu_cpm *cpm, const char *domain,
 int mbu_cpm_mbfs_lookup(struct mbu_cpm *cpm, const char *path, u32 *handle);
 int mbu_cpm_mbfs_read(struct mbu_cpm *cpm, u32 handle, u64 *val);
 int mbu_cpm_mbfs_write(struct mbu_cpm *cpm, u32 handle, u64 val);
+
+void mbu_cpm_set_power_handler(struct mbu_cpm *cpm, mbu_cpm_power_fn fn, void *data);
 
 #endif /* __LINUX_SOC_GOOGLE_MBU_CPM_H */

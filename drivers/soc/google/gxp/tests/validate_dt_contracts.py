@@ -254,6 +254,44 @@ EXPECTED_PMCG_IRQS = {
     "med_c3p1_tbu_pmcg": ("codec_3p_pulse_aggr_7", 0),
 }
 
+# CPM power domain -> (the firmware's number, the nodes in it), as in the stock
+# DT. gpu0 is also in the core logic domain.
+EXPECTED_CPM_DOMAINS = {
+    "aurdsp": (0x03, [
+        "gxp", "aurdsp_smmu", "aurdsp_smmu_pmcg", "aurdsp_tbu0_pmcg", "aurdsp_tbu1_pmcg",
+        "aurdsp_tbu2_pmcg", "aurora_pulse_aggr_0",
+    ]),
+    "codec_3p": (0x05, [
+        "codec_3p_multicast_aggr_0", "codec_3p_pulse_aggr_3", "codec_3p_pulse_aggr_7",
+    ]),
+    "dpu": (0x08, [
+        "disp_smmu", "dpu_level_aggr_0", "dpu_multicast_aggr_2", "dpu_multicast_aggr_3",
+        "dpu_pulse_aggr_3", "dpu_pulse_aggr_7",
+    ]),
+    "g2d": (0x0E, ["g2d_multicast_aggr_0", "g2d_pulse_aggr_3"]),
+    "gcv": (0x0F, ["gcv_multicast_aggr_2", "gcv_pulse_aggr_9", "gcv_pulse_aggr_10"]),
+    "gpu": (0x17, [
+        "gpu0", "gpu_core_logic_pd", "gpu_pf_state", "gpu_smmu", "gpu_smmu_pmcg",
+        "gpu_tbu0_pmcg", "gpu_tbu1_pmcg", "gpu_tbu2_pmcg", "gpu_multicast_aggr_5",
+        "gpu_pulse_aggr_1",
+    ]),
+    "hsio_n": (0x19, ["hsion_level_aggr_1", "hsion_pulse_aggr_2"]),
+    "hsio_s": (0x1A, ["hsios_pulse_aggr_2"]),
+    "ispbe": (0x1B, [
+        "ispbe_multicast_aggr_2", "ispbe_pulse_aggr_14", "ispbe_pulse_aggr_15",
+        "ispbe_pulse_aggr_16",
+    ]),
+    "ispfe": (0x1C, [
+        "ispfe_level_aggr_1", "ispfe_multicast_aggr_4", "ispfe_pulse_aggr_9",
+        "ispfe_pulse_aggr_10", "ispfe_pulse_aggr_11",
+    ]),
+    "pcie": (0x20, ["pcie_level_aggr_1", "pcie_pulse_aggr_2"]),
+    "tpu": (0x21, [
+        "santafe", "tpu_smmu", "tpu_smmu_pmcg", "tpu_tbu0_pmcg", "tpu_tbu1_pmcg",
+        "tpu_level_aggr_0", "tpu_pulse_aggr_0",
+    ]),
+}
+
 RAMOOPS_REGION = (0x95200000, 0x400000)
 
 
@@ -719,8 +757,8 @@ def validate_boot_nodes(root: DtNode, labels: dict[str, DtNode]) -> None:
     for prop in ("clocks", "resets", "power-domains"):
         if prop in uart.props:
             raise ValidationError(
-                f"mbu.dtsi: {BOOT_UART} must not set {prop}: nothing provides it, "
-                "so the UART would never probe"
+                f"mbu.dtsi: {BOOT_UART} must not set {prop}: its provider is "
+                "disabled or has no driver, so the UART would never probe"
             )
 
 
@@ -855,6 +893,39 @@ def validate_firmware_mailboxes(root: DtNode, labels: dict[str, DtNode]) -> None
     expect_prop(cpm, "status", ["disabled"])
     if parse_cell_groups(cpm.props.get("mboxes")) != channels:
         raise ValidationError("mbu.dtsi: cpm.mboxes must list every queue slot in order")
+
+
+def validate_cpm_power_domains(root: DtNode, soc: DtNode, labels: dict[str, DtNode]) -> int:
+    """Validate which CPM power domain each node is in. Return how many are."""
+    expect_prop(get_label(labels, "cpm"), "#power-domain-cells", [1])
+
+    expected = {}
+    for sid, users in EXPECTED_CPM_DOMAINS.values():
+        for label in users:
+            expected[label] = [("cpm", sid)]
+    expected["gpu0"].append(("gpu_core_logic_pd", None))
+
+    for label in expected:
+        get_label(labels, label)
+    for node in soc.walk():
+        want = expected.get(node.label or "", [])
+        got = []
+        if "power-domains" in node.props:
+            for group in parse_cell_groups(node.props["power-domains"]):
+                if len(group) not in (1, 2) or not group[0].startswith("&"):
+                    raise ValidationError(f"{node.full_name}: malformed power domain {group}")
+                got.append((group[0][1:], int(group[1], 0) if len(group) == 2 else None))
+        if got != want:
+            raise ValidationError(f"{node.full_name}: power domains are {got}, expected {want}")
+        # Access while the domain is off is fatal.
+        if want:
+            expect_prop(node, "status", ["disabled"])
+
+    for node in root.walk():
+        if "power-domains" in node.props and node.label not in expected:
+            if "cpm" in extract_phandle_refs(node.props["power-domains"]):
+                raise ValidationError(f"{node.full_name}: must not depend on the CPM")
+    return len(expected)
 
 
 def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
@@ -1139,6 +1210,7 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
             raise ValidationError(f"mbu.dtsi: {label} reg-names mismatch")
     validate_firmware_mailboxes(root, labels)
     validate_boot_nodes(root, labels)
+    cpm_pd_count = validate_cpm_power_domains(root, soc, labels)
     sgia_count = validate_sgia_wiring(soc, labels)
 
     return {
@@ -1149,6 +1221,7 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
         "tcu_pmcg_count": tcu_count,
         "tbu_pmcg_count": tbu_count,
         "sgia_count": sgia_count,
+        "cpm_pd_count": cpm_pd_count,
         "gxp_node": gxp,
         "gxp_reg_names": gxp_reg_names,
     }
@@ -1728,6 +1801,7 @@ def run_self_tests(
     # Without comments, so that no mutation lands in one.
     mbu_text = strip_dts_comments(mbu_text)
     board_text = strip_dts_comments(board_text)
+    gpu_domains = "<&cpm 0x17>,\n\t\t\t\t\t<&gpu_core_logic_pd>"
 
     mutations: list[tuple[str, tuple[str, str, str, str]]] = [
         (
@@ -1922,8 +1996,26 @@ def run_self_tests(
         ("cpm-slots-swapped", "<&cpm_req_mba 0>, <&cpm_req_mba 1>",
          "<&cpm_req_mba 1>, <&cpm_req_mba 0>"),
         ("cpm-slot-dropped", "<&cpm_resp_mba 2>, <&cpm_resp_mba 3>", "<&cpm_resp_mba 2>"),
-        ("cpm-enabled", '<&cpm_resp_mba 3>;\n\t\tstatus = "disabled"',
-         '<&cpm_resp_mba 3>;\n\t\tstatus = "okay"'),
+        ("cpm-enabled", '#power-domain-cells = <1>;\n\t\tstatus = "disabled"',
+         '#power-domain-cells = <1>;\n\t\tstatus = "okay"'),
+        ("cpm-not-a-power-domain-provider", "#power-domain-cells = <1>;", ""),
+        ("cpm-power-domain-cells-drift", "#power-domain-cells = <1>", "#power-domain-cells = <0>"),
+        (
+            "uart-in-cpm-domain",
+            "clock-frequency = <200000000>;",
+            "clock-frequency = <200000000>; power-domains = <&cpm 0x1a>;",
+        ),
+        ("cpu-in-cpm-domain", "power-domains = <&cpu6_pd>", "power-domains = <&cpm 0x17>"),
+        ("tpu-domain-drift", "power-domains = <&cpm 0x21>", "power-domains = <&cpm 0x20>"),
+        ("sgia-domain-dropped", "power-domains = <&cpm 0x1b>;", ""),
+        ("gpu-without-cpm-domain", gpu_domains, "<&gpu_core_logic_pd>"),
+        ("gpu-without-core-logic", gpu_domains, "<&cpm 0x17>"),
+        ("gpu-domains-swapped", gpu_domains, "<&gpu_core_logic_pd>, <&cpm 0x17>"),
+        (
+            "gsa-pmcg-invented-domain",
+            "<&gsa_pulse_aggr_2 0>;",
+            "<&gsa_pulse_aggr_2 0>; power-domains = <&cpm 0x17>;",
+        ),
         ("gpu-pf-state-no-cpm", "google,cpm = <&cpm>;", ""),
         ("gpu-pf-state-vote-drift", "<4 3 6>", "<4 3 5>"),
         ("gpu-pf-state-vote-row-dropped", "<7 7 13>, <7 7 13>, <7 7 13>", "<7 7 13>, <7 7 13>"),
@@ -1956,6 +2048,15 @@ def run_self_tests(
         ),
     ):
         mbu_mutations.append((name, mbu_text.replace(old, new, 1)))
+    # The first "<&cpm 0x17>;" of these nodes is their own.
+    for label in ("gpu_core_logic_pd", "gpu_pf_state"):
+        head, body = mbu_text.split(f"{label}: ", 1)
+        mbu_mutations += [
+            (f"{label}-without-domain",
+             f"{head}{label}: " + body.replace("power-domains = <&cpm 0x17>;", "", 1)),
+            (f"{label}-enabled",
+             f"{head}{label}: " + body.replace('status = "disabled"', 'status = "okay"', 1)),
+        ]
     mbu_mutations.append(("sgia-dropped", drop_dts_node(mbu_text, "hsios_pulse_aggr_2")))
 
     all_mutations = [(name, (*texts, board_text)) for name, texts in mutations]
@@ -2065,7 +2166,8 @@ def main() -> int:
         f"soc={mbu_info['soc_children']}, "
         f"smmu={mbu_info['smmu_count']}, "
         f"pmcg={mbu_info['tcu_pmcg_count']}tcu+{mbu_info['tbu_pmcg_count']}tbu, "
-        f"sgia={mbu_info['sgia_count']}, board=mbu-kodiak, "
+        f"sgia={mbu_info['sgia_count']}, "
+        f"cpm_domain_users={mbu_info['cpm_pd_count']}, board=mbu-kodiak, "
         f"overlays=2, binding=ok, {binary_status}{self_test_status}"
     )
     return 0

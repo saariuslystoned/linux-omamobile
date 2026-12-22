@@ -22,11 +22,11 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 
 ### Laguna -> Malibu delta (`arch/arm64/boot/dts/exynos/google/mbu.dtsi`)
 
-`mbu.dtsi` describes the CPUs, PSCI idle states, GICv3, timer and reserved-memory carveouts, which are live, and one UART that a board can enable. All other device nodes stay disabled until their clocks and power domains are described. `mbu-kodiak.dts` is the first board file: see [Minimal first boot](#minimal-first-boot-mbu-kodiakdts).
+`mbu.dtsi` describes the CPUs, PSCI idle states, GICv3, timer and reserved-memory carveouts, which are live, and one UART that a board can enable. All other device nodes stay disabled until they have been tried on hardware. `mbu-kodiak.dts` is the first board file: see [Minimal first boot](#minimal-first-boot-mbu-kodiakdts).
 
 | Block | Laguna | Malibu |
 | --- | --- | --- |
-| SMMUv3 window | `0x40000` (256 KiB) | `0x20000` (128 KiB), plus `6` MMU-700 TCU PMCG nodes (`+0x02000` / `+0x22000`) and `28` TBU PMCG nodes (`TBU +0x02000` / `+0x12000`, `arm,smmu-v3-pmcg`) across all six controllers (`amb`, `disp`, `gpu`, `tpu`, `aurdsp`, `med`; interrupts wired through the SGIA aggregators, power domains pending) |
+| SMMUv3 window | `0x40000` (256 KiB) | `0x20000` (128 KiB), plus `6` MMU-700 TCU PMCG nodes (`+0x02000` / `+0x22000`) and `28` TBU PMCG nodes (`TBU +0x02000` / `+0x12000`, `arm,smmu-v3-pmcg`) across all six controllers (`amb`, `disp`, `gpu`, `tpu`, `aurdsp`, `med`; interrupts wired through the SGIA aggregators, power domains as in the stock DT) |
 | SMMU bases | `tpu 0x36200000`, `aur 0x385c0000`, `amb 0x5b80000`, `dpu 0xed80000`, `ispfe 0xfd00000`, `inf 0x35100000` | `tpu 0x36100000`, `aurdsp 0x385be000`, `amb 0x4190000`, `disp 0xf190000`, `med 0x3d190000`, `inf` removed (`gpu 0x34c00000` unchanged) |
 | EdgeTPU | `buenos`: 2 regions, 10 host SIDs, 20 MiB `tpu_fw` | `santafe`: 5 regions, host SIDs `0x00/0x10/0x40/0x80/0x90`, 3 guest mailboxes (`0x36514000/8000/c000`), 10 MiB host + 3 x 2 MiB guest firmware |
 | Preserved | `gcip-dma-window 0x84000000 + 0xf7bf00000`, IIF tables `0xa1360000`/`0xa1380000`, GXP carveouts, `gpu_fw@b9f00000` | unchanged |
@@ -55,12 +55,16 @@ The drivers below are in place, and `mbu.dtsi` has their nodes, all disabled. **
 | --- | --- | --- |
 | MBA mailbox | `drivers/mailbox/google-mba-ctrl.c` | `google,mba-ctrl` in non-queue mode (GSA) and queue mode (CPM, `queue-mode`). No doorbells. |
 | CPM firmware | `drivers/soc/google/mbu-cpm.c` | Transactions with a 3 s limit. Service 14 gives the frequency table of each DVFS domain. Service `0x14` is MBFS, the CPM's file system of settings. |
+| CPM power domains | `drivers/pmdomain/google/mbu-cpm-pd.c` | The subsystems (`sswrp_*`) that `mbu.dtsi` has devices in: `aurdsp`, `codec_3p`, `dpu`, `g2d`, `gcv`, `gpu`, `hsio_n`, `hsio_s`, `ispbe`, `ispfe`, `pcie`, `tpu`. |
 | GSA | `drivers/soc/google/gsa.c` | `google,mbu-gsa` uses the MBA mailbox. gs201 and zumapro keep the Samsung one. `gsa_load_fw_image_pq()` loads images with the `0x5000`-byte v2 header. |
 | GPU clock | `drivers/clk/google/clk-mbu-gpu-pf-state.c` | GPU rate and the memory and fabric vote that goes with it. Level 0 is the fastest. |
 | GPU core logic | `drivers/pmdomain/google/mbu-gpu-core-logic.c` | The inner one of the GPU's two power domains. |
 
-- **Next step:** the CPM's power domains (`sswrp_*`). They are switched by writing 1 or 0 to MBFS files under `syspm/clients/vm1`. The CPM answers `-EAGAIN` when it starts to switch, and reports the end with a message of its own, which `mbu-cpm.c` drops for now. Until there is a driver, nothing can turn on the GPU's outer domain, and both GPU drivers refuse to probe without it.
-- The CPM also needs `cpm_mba_syscon`, `cpm_req_mba` and `cpm_resp_mba` enabled, and the GSA needs `gsa_mba_syscon`, `gsa_ap_0_mba` and `amb_smmu` with its interrupt aggregator.
+- **Power domains:** the `cpm` node is the provider, as in `power-domains = <&cpm MBU_CPM_PD_GPU>`. A domain is switched by writing 1 or 0 to its MBFS file under `syspm/clients/vm1`. The write returns `-EAGAIN` when the CPM starts to switch, and the CPM reports the end with a message of its own. The driver then reads the file back, and takes only a 1 as "on". Without that within 3 s it takes its vote back and returns an error, so the devices in the domain do not probe or resume. Nothing panics.
+- **Domains that stay on:** `sswrp_hsio_s` (UFS). The driver does not touch the subsystems that have no node with a power domain, such as `lsio_s` with the boot UART.
+- **Domains that go off:** once every device that uses the CPM has probed, Linux turns off the domains that the bootloader left on and nobody uses. `pd_ignore_unused` does not prevent that. An enabled consumer without a driver does, such as `gpu0`.
+- **First boot:** enable `cpm_mba_syscon`, `cpm_req_mba`, `cpm_resp_mba`, `cpm` and `gpu0`, which has no driver yet, and look at `/sys/kernel/debug/pm_genpd/pm_genpd_summary`. Then add `gpu_core_logic_pd` and `gpu_pf_state`.
+- The GSA needs `gsa_mba_syscon`, `gsa_ap_0_mba` and `amb_smmu` with its interrupt aggregator.
 - The mailbox alone can authenticate firmware for the TPU, DSP and AoC. Starting them goes through Trusty.
 
 ### Retail `work_mode=mcu` vs `direct`
@@ -76,12 +80,12 @@ The drivers below are in place, and `mbu.dtsi` has their nodes, all disabled. **
 
 Path C runs the mainline `arm-smmu-v3` driver and the SMMUv3 PMCG PMU from non-secure EL1, with no pKVM hypervisor taking the SMMUs over for host Stage-2. It does not touch `PA 0x38a04004`.
 
-**Boot DTB prerequisite.** Path C supplies a kernel and a config fragment only. The in-tree `mbu-kodiak.dtb` cannot produce SMMU or PMCG devices: its `arm,smmu-v3` and `arm,smmu-v3-pmcg` nodes, and the interrupt aggregators they need, are `status = "disabled"` with no power domains. With `fastboot boot`, the kernel uses whatever DTB the bootloader passes, which is normally the stock `vendor_boot` Malibu DTB. You can also supply a complete board DTB. Either way, the SMMU and PMCG checks in step 4 apply only if the active DTB has:
+**Boot DTB prerequisite.** Path C supplies a kernel and a config fragment only. The in-tree `mbu-kodiak.dtb` cannot produce SMMU or PMCG devices: its `arm,smmu-v3` and `arm,smmu-v3-pmcg` nodes, and the interrupt aggregators they need, are `status = "disabled"`. With `fastboot boot`, the kernel uses whatever DTB the bootloader passes, which is normally the stock `vendor_boot` Malibu DTB. You can also supply a complete board DTB. Either way, the SMMU and PMCG checks in step 4 apply only if the active DTB has:
 
 - enabled (`okay`) `arm,smmu-v3` MMU-700 nodes with their interrupt or MSI routing, clocks and power domains; and
 - for the PMCG check, enabled `arm,smmu-v3-pmcg` nodes with their own interrupt routing.
 
-The in-tree PMCG nodes place TCU counter page 1 at SMMU base `+0x22000` and TBU counter page 1 at TBU base `+0x12000` (`+0x10000` above page 0), matching the MMU-700 layout used when `SMMU_PMCG_CFGR.RELOC_CTRS` is set. TCU page 1 lies beyond the `0x20000` (128 KiB) TCU window. The stock DT describes the same two pages. Describe a PMCG's power domain, and that of each aggregator between it and the GIC, before setting any of them to `okay`.
+The in-tree PMCG nodes place TCU counter page 1 at SMMU base `+0x22000` and TBU counter page 1 at TBU base `+0x12000` (`+0x10000` above page 0), matching the MMU-700 layout used when `SMMU_PMCG_CFGR.RELOC_CTRS` is set. TCU page 1 lies beyond the `0x20000` (128 KiB) TCU window. The stock DT describes the same two pages. A PMCG also needs the CPM and each aggregator between it and the GIC set to `okay`. The PMCGs of `amb`, `disp` and `med` have no power domain in the stock DT, so check that their block is on first.
 
 Stock Malibu DTBs describe the SMMUv3 instances. Whether a given build exposes them through mainline-compatible `arm,smmu-v3` bindings, and whether it includes and enables PMCG nodes, depends on the shipped DTB. If the active DTB lacks these nodes, step 4 tells you nothing about this kernel or its configuration.
 

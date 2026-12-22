@@ -41,9 +41,11 @@ unevaluatedProperties: false
 
 examples:
   - |
+    #include <dt-bindings/power/google,mbu-cpm.h>
+
     power-controller@3480a004 {
         compatible = "google,mbu-gpu-core-logic-pd";
         reg = <0x3480a004 0x4>;
         #power-domain-cells = <0>;
-        power-domains = <&sswrp_gpu_pd>;
+        power-domains = <&cpm MBU_CPM_PD_GPU>;
     };

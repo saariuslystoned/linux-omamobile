@@ -3,8 +3,8 @@
  * Google Pixel 11 series (kodiak, Tensor G6): minimal first-boot board file.
  *
  * Enough to reach an initramfs: CPUs, PSCI, GIC, timer, UART and ramoops.
- * Nothing here depends on the CPM firmware, so nothing waits for a driver that
- * does not exist yet. Not booted on hardware yet.
+ * Nothing here depends on the CPM firmware, which is disabled. Not booted on
+ * hardware yet.
  */
 
 /dts-v1/;

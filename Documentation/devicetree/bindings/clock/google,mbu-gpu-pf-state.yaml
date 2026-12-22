@@ -71,13 +71,15 @@ additionalProperties: false
 
 examples:
   - |
+    #include <dt-bindings/power/google,mbu-cpm.h>
+
     clock-controller@34812000 {
         compatible = "google,mbu-gpu-pf-state";
         reg = <0x34812000 0xc>,
               <0x0eb61500 0x28>;
         reg-names = "pfsm-ns", "fabric_vote";
         #clock-cells = <0>;
-        power-domains = <&sswrp_gpu_pd>;
+        power-domains = <&cpm MBU_CPM_PD_GPU>;
         google,cpm = <&cpm>;
         google,pf-state-rates = <0 0 0>, <1 1 1>, <2 1 2>;
     };
