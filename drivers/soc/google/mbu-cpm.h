@@ -2,8 +2,9 @@
 /*
  * Message formats of the CPM firmware on Google Tensor G6 (Malibu)
  *
- * They follow Google's GPL-2.0 drivers: goog_mba_q_xport.h, dvfs_helper.c and
- * mbfs_protocol.h in google-modules, Copyright 2023-2024 Google LLC.
+ * They follow Google's GPL-2.0 drivers: goog_mba_q_xport.h, dvfs_helper.c,
+ * mbfs_protocol.h, goog_cpm_service_ids.h and power_controller_main.c in
+ * google-modules, Copyright 2023-2025 Google LLC.
  */
 
 #ifndef __MBU_CPM_H
@@ -37,6 +38,9 @@
 
 #define CPM_SERVICE_PWRBLK		14
 #define CPM_SERVICE_MBFS		0x14
+
+/* Services of the AP, which the CPM's own messages are addressed to */
+#define CPM_AP_SERVICE_POWER		7	/* payload: domain, unknown, latency */
 
 /* CPM_SERVICE_PWRBLK: frequency tables of the DVFS domains */
 #define CPM_DVFS_CMD			GENMASK(15, 0)
@@ -84,6 +88,14 @@ static inline bool mbu_cpm_is_response(u32 header, u8 token)
 	return (header & CPM_HDR_VALID) &&
 	       FIELD_GET(CPM_HDR_TYPE, header) == CPM_HDR_TYPE_RESPONSE &&
 	       FIELD_GET(CPM_HDR_TOKEN, header) == token;
+}
+
+/* Google's driver accepts a request as well, and does not respond to it either */
+static inline bool mbu_cpm_is_power_event(u32 header)
+{
+	return (header & CPM_HDR_VALID) &&
+	       FIELD_GET(CPM_HDR_TYPE, header) <= CPM_HDR_TYPE_REQUEST &&
+	       FIELD_GET(CPM_HDR_DST, header) == CPM_AP_SERVICE_POWER;
 }
 
 /* Text travels as bytes, in the order of a little-endian CPU's memory */

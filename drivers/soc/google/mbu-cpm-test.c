@@ -3,7 +3,8 @@
  * KUnit tests for the CPM services in mbu-cpm.c
  *
  * mbu-cpm.c includes this file. A small model of the firmware takes the place
- * of mbu_cpm_xfer(), so the mailboxes are not involved.
+ * of mbu_cpm_xfer(), and messages go straight to mbu_cpm_rx(), so the mailboxes
+ * are not involved.
  */
 
 #include <kunit/device.h>
@@ -300,6 +301,66 @@ static void cpm_test_mbfs_errno(struct kunit *test)
 		KUNIT_EXPECT_EQ(test, mbu_cpm_mbfs_errno(i << 29 | 0x1fffffff), expected[i]);
 }
 
+static void cpm_test_power_fn(void *data, u32 domain)
+{
+	*(u32 *)data = domain;
+}
+
+static void cpm_test_power_event(struct kunit *test)
+{
+	struct cpm_test *t = test->priv;
+	struct mbu_cpm *cpm = t->cpm;
+	struct mbu_cpm_slot *slot = &cpm->slots[CPM_REQ_SLOTS];
+	/* One-way, from service 0x15 to 7 */
+	u32 msg[CPM_MSG_WORDS] = { 0x80001507, 0x17, 0, 0x10040 };
+	u32 domain = 0;
+
+	slot->cpm = cpm;
+
+	/* Nobody is listening yet */
+	mbu_cpm_rx(&slot->cl, msg);
+	mbu_cpm_set_power_handler(cpm, cpm_test_power_fn, &domain);
+	KUNIT_EXPECT_EQ(test, domain, 0);
+
+	mbu_cpm_rx(&slot->cl, msg);
+	KUNIT_EXPECT_EQ(test, domain, 0x17);
+	msg[0] = 0xa0301507;		/* a request, with a token */
+	msg[1] = 0x21;
+	mbu_cpm_rx(&slot->cl, msg);
+	KUNIT_EXPECT_EQ(test, domain, 0x21);
+
+	msg[1] = 0x99;
+	msg[0] = 0x80001508;		/* another service */
+	mbu_cpm_rx(&slot->cl, msg);
+	msg[0] = 0x00001507;		/* not valid */
+	mbu_cpm_rx(&slot->cl, msg);
+	msg[0] = 0xc0001507;		/* a response that nobody waits for */
+	mbu_cpm_rx(&slot->cl, msg);
+	msg[0] = CPM_QUEUE_RESET | 7;
+	mbu_cpm_rx(&slot->cl, msg);
+	KUNIT_EXPECT_EQ(test, domain, 0x21);
+
+	/* It does not end a transaction, whatever its token is */
+	cpm->waiting = true;
+	cpm->token = 3;
+	msg[0] = 0xa0301507;
+	mbu_cpm_rx(&slot->cl, msg);
+	KUNIT_EXPECT_EQ(test, domain, 0x99);
+	KUNIT_EXPECT_TRUE(test, cpm->waiting);
+	/* And the response still gets through */
+	msg[0] = 0xc0300000;
+	msg[1] = 0x1234;
+	mbu_cpm_rx(&slot->cl, msg);
+	KUNIT_EXPECT_FALSE(test, cpm->waiting);
+	KUNIT_EXPECT_EQ(test, cpm->resp[0], 0x1234);
+	KUNIT_EXPECT_EQ(test, domain, 0x99);
+
+	mbu_cpm_set_power_handler(cpm, NULL, NULL);
+	msg[0] = 0x80001507;
+	mbu_cpm_rx(&slot->cl, msg);
+	KUNIT_EXPECT_EQ(test, domain, 0x99);
+}
+
 static struct kunit_case cpm_test_cases[] = {
 	KUNIT_CASE(cpm_test_header),
 	KUNIT_CASE(cpm_test_opps),
@@ -307,6 +368,7 @@ static struct kunit_case cpm_test_cases[] = {
 	KUNIT_CASE(cpm_test_mbfs_version),
 	KUNIT_CASE(cpm_test_mbfs_files),
 	KUNIT_CASE(cpm_test_mbfs_errno),
+	KUNIT_CASE(cpm_test_power_event),
 	{ }
 };
 

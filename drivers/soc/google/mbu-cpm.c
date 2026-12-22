@@ -11,9 +11,12 @@
  * - MBFS (0x14) is a small file system. On this SoC it takes the requests to
  *   switch power domains, and it says where the CPU frequency registers are.
  *
- * The CPM can also send requests of its own, to report that a power domain has
- * finished switching for example. Nothing here needs them yet, so they are
- * dropped.
+ * The CPM can also send messages of its own, addressed to a service of the AP.
+ * Only the one that says that a power domain has finished switching is used.
+ * It needs no response. Everything else is dropped.
+ *
+ * The power domains themselves are in drivers/pmdomain/google/mbu-cpm-pd.c.
+ * This driver creates the device for it.
  *
  * This is not the "google,cpm" of other Google drivers, which is the charging
  * policy manager.
@@ -66,6 +69,8 @@ struct mbu_cpm {
 	bool waiting;
 	u32 resp[CPM_PAYLOAD_WORDS];
 	struct completion rx_done;
+	mbu_cpm_power_fn power_fn;
+	void *power_data;
 
 	struct mutex mbfs_lock;		/* the fields below */
 	bool mbfs_ready;
@@ -91,6 +96,10 @@ static void mbu_cpm_rx(struct mbox_client *cl, void *msg)
 			memcpy(cpm->resp, words + 1, sizeof(cpm->resp));
 			cpm->waiting = false;
 			complete(&cpm->rx_done);
+			return;
+		}
+		if (cpm->power_fn && mbu_cpm_is_power_event(words[0])) {
+			cpm->power_fn(cpm->power_data, words[1]);
 			return;
 		}
 	}
@@ -333,6 +342,8 @@ int mbu_cpm_mbfs_lookup(struct mbu_cpm *cpm, const char *path, u32 *handle)
 	u32 node;
 	int ret;
 
+	KUNIT_STATIC_STUB_REDIRECT(mbu_cpm_mbfs_lookup, cpm, path, handle);
+
 	ret = mbu_cpm_mbfs_get_root(cpm, &node);
 	if (ret)
 		return ret;
@@ -366,6 +377,8 @@ int mbu_cpm_mbfs_read(struct mbu_cpm *cpm, u32 handle, u64 *val)
 	u32 resp[CPM_PAYLOAD_WORDS];
 	int ret;
 
+	KUNIT_STATIC_STUB_REDIRECT(mbu_cpm_mbfs_read, cpm, handle, val);
+
 	ret = mbu_cpm_mbfs_xfer(cpm, CPM_MBFS_CMD_READ, handle, NULL, resp);
 	if (ret)
 		return ret;
@@ -391,9 +404,29 @@ int mbu_cpm_mbfs_write(struct mbu_cpm *cpm, u32 handle, u64 val)
 	u32 arg[2] = { lower_32_bits(val), upper_32_bits(val) };
 	u32 resp[CPM_PAYLOAD_WORDS];
 
+	KUNIT_STATIC_STUB_REDIRECT(mbu_cpm_mbfs_write, cpm, handle, val);
+
 	return mbu_cpm_mbfs_xfer(cpm, CPM_MBFS_CMD_WRITE, handle, arg, resp);
 }
 EXPORT_SYMBOL_GPL(mbu_cpm_mbfs_write);
+
+/**
+ * mbu_cpm_set_power_handler() - be told when a power domain has switched
+ * @cpm: the CPM
+ * @fn: called with @data and the CPM's number of the domain, in interrupt
+ *	context. NULL removes the handler, which is not running anymore then.
+ * @data: passed to @fn
+ *
+ * There is one handler, which is that of the power domain driver.
+ */
+void mbu_cpm_set_power_handler(struct mbu_cpm *cpm, mbu_cpm_power_fn fn, void *data)
+{
+	guard(spinlock_irqsave)(&cpm->rx_lock);
+
+	cpm->power_fn = fn;
+	cpm->power_data = data;
+}
+EXPORT_SYMBOL_GPL(mbu_cpm_set_power_handler);
 
 /**
  * mbu_cpm_get() - find the CPM that a device's "google,cpm" property names
@@ -462,6 +495,7 @@ static int mbu_cpm_reset_queues(struct mbu_cpm *cpm)
 static int mbu_cpm_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	struct platform_device *pd;
 	struct mbu_cpm *cpm;
 	int i, ret;
 
@@ -495,6 +529,12 @@ static int mbu_cpm_probe(struct platform_device *pdev)
 
 	/* Last: mbu_cpm_get() takes this as "probed" */
 	platform_set_drvdata(pdev, cpm);
+
+	/* Everything else works without the power domains */
+	pd = platform_device_register_data(dev, "google-mbu-cpm-pd",
+					   PLATFORM_DEVID_NONE, NULL, 0);
+	if (IS_ERR(pd))
+		dev_err(dev, "no power domains: %pe\n", pd);
 
 	return 0;
 
