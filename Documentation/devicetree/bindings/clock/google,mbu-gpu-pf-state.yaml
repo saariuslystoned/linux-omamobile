@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/google,mbu-gpu-pf-state.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor G6 GPU performance state controller
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  Sets the GPU performance state, and with it the GPU clock rate, on Google
+  Tensor G6 (Malibu). A second register window votes for the memory and fabric
+  performance that goes with the state.
+
+properties:
+  compatible:
+    const: google,mbu-gpu-pf-state
+
+  reg:
+    items:
+      - description: performance state control, trigger and status
+      - description: the GPU's memory and fabric vote
+
+  reg-names:
+    items:
+      - const: pfsm-ns
+      - const: fabric_vote
+
+  "#clock-cells":
+    const: 0
+
+  power-domains:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - "#clock-cells"
+
+additionalProperties: false
+
+examples:
+  - |
+    clock-controller@34812000 {
+        compatible = "google,mbu-gpu-pf-state";
+        reg = <0x34812000 0xc>,
+              <0x0eb61500 0x28>;
+        reg-names = "pfsm-ns", "fabric_vote";
+        #clock-cells = <0>;
+    };
