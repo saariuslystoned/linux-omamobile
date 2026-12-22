@@ -11,9 +11,9 @@ maintainers:
 
 description: |
   The MBA mailbox connects the application processor to a coprocessor of Google
-  Tensor SoCs, such as the GSA security core. Each client has its own register
-  window. A global register block, shared by the clients of one coprocessor, is
-  described as a syscon.
+  Tensor SoCs, such as the GSA security core and the CPM power-management
+  firmware. Each client has its own register window. A global register block,
+  shared by the clients of one coprocessor, is described as a syscon.
 
 properties:
   compatible:
@@ -27,7 +27,8 @@ properties:
 
   "#mbox-cells":
     const: 1
-    description: The mailbox channel.
+    description:
+      The mailbox channel. It is the slot in queue mode, and 0 otherwise.
 
   google,syscon-phandle:
     $ref: /schemas/types.yaml#/definitions/phandle-array
@@ -37,11 +38,37 @@ properties:
           - description: phandle of the global register block
           - description: index of this client in it
 
+  mba-ip-version:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    items:
+      - description: major version
+      - description: minor version
+    description:
+      Version of the mailbox hardware, if it cannot be read from the global
+      register block.
+
+  payload-size:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    minimum: 1
+    maximum: 32
+    description:
+      Length of a message in 32-bit words. By default it is the number of
+      message registers.
+
+  queue-mode:
+    type: boolean
+    description:
+      The message registers are a queue. Each slot holds one message of
+      payload-size words.
+
 required:
   - compatible
   - reg
   - interrupts
   - "#mbox-cells"
+
+dependentRequired:
+  queue-mode: [ payload-size ]
 
 additionalProperties: false
 
@@ -55,4 +82,17 @@ examples:
         #mbox-cells = <1>;
         interrupts = <GIC_SPI 336 IRQ_TYPE_LEVEL_HIGH>;
         google,syscon-phandle = <&gsa_mba_syscon 0>;
+    };
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    mailbox@ea60000 {
+        compatible = "google,mba-ctrl";
+        reg = <0x0ea60000 0x1000>;
+        #mbox-cells = <1>;
+        interrupts = <GIC_SPI 15 IRQ_TYPE_LEVEL_HIGH>;
+        google,syscon-phandle = <&cpm_mba_syscon 0>;
+        mba-ip-version = <3 0>;
+        payload-size = <4>;
+        queue-mode;
     };
