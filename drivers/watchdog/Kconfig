@@ -613,6 +613,30 @@ config S3C2410_WATCHDOG
 	  The driver can be built as a module by choosing M, and will
 	  be called s3c2410_wdt.
 
+config GOOGLE_MBU_WATCHDOG
+	tristate "Google Tensor G6 watchdog"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on HAS_IOMEM && COMMON_CLK
+	select WATCHDOG_CORE
+	help
+	  Support for the two watchdogs next to the CPUs of Google Tensor G6
+	  (Malibu). If the bootloader leaves one running, the SoC resets within
+	  seconds unless this driver takes it over, so say Y rather than M.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called mbu_wdt.
+
+config GOOGLE_MBU_WATCHDOG_KUNIT_TEST
+	bool "KUnit tests for the Tensor G6 watchdog" if !KUNIT_ALL_TESTS
+	depends on GOOGLE_MBU_WATCHDOG=y && KUNIT=y
+	default KUNIT_ALL_TESTS
+	help
+	  Tests the watchdog driver against a model of its registers, and
+	  whether the watchdog core pings a watchdog that was left running.
+	  They need no hardware. One of them takes two seconds.
+
+	  If unsure, say N.
+
 config SA1100_WATCHDOG
 	tristate "SA1100/PXA2xx watchdog"
 	depends on ARCH_SA1100 || ARCH_PXA || COMPILE_TEST
