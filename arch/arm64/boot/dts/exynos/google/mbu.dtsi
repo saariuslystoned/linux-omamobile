@@ -17,14 +17,14 @@
  * - GPU 3-region register layout and GSA amb_smmu stream ID 0x8701.
  *
  * The CPU, PSCI, timer and GIC nodes and the reserved-memory carveouts are
- * live, and a board file may enable the UART. Every other device node is
- * disabled.
+ * live, and a board file may enable the UART and the watchdogs. Every other
+ * device node is disabled.
  *
  * SMMU, interrupt aggregator, GPU and accelerator MMIO is only reachable while
  * its power domain is on. The CPM firmware switches these domains, so a node
  * with power-domains also needs the CPM and its mailboxes enabled. The nodes
  * have the same power domains as in the stock DT, except lsios_uart3. The
- * clocks are not described yet.
+ * clocks are not described yet, except the one of the watchdogs.
  *
  * Notice:
  * - No proprietary firmware blobs, serial numbers, IMEIs, or MAC addresses.
@@ -39,6 +39,13 @@
 	#address-cells = <2>;
 	#size-cells = <2>;
 	interrupt-parent = <&gic>;
+
+	/* Global timestamp counter clock. The watchdogs count it as well. */
+	gtc_osc: clock-38400000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <38400000>;
+	};
 
 	cpus {
 		#address-cells = <1>;
@@ -933,6 +940,29 @@
 			interrupt-parent = <&g2d_multicast_aggr_0>;
 			interrupts = <14>;
 			power-domains = <&cpm MBU_CPM_PD_G2D>;
+			status = "disabled";
+		};
+
+		/*
+		 * Expiry is reported to the CPUs, where the secure firmware saves
+		 * their call stacks.
+		 */
+		wdt0: watchdog@200c4000 {
+			compatible = "google,mbu-wdt";
+			reg = <0x0 0x200c4000 0x0 0x1000>;
+			clocks = <&gtc_osc>;
+			timeout-sec = <24>;
+			google,expiry-action = <0>;
+			status = "disabled";
+		};
+
+		/* Expiry is reported to the GDMC, which resets the SoC. */
+		wdt1: watchdog@200c5000 {
+			compatible = "google,mbu-wdt";
+			reg = <0x0 0x200c5000 0x0 0x1000>;
+			clocks = <&gtc_osc>;
+			timeout-sec = <30>;
+			google,expiry-action = <1>;
 			status = "disabled";
 		};
 
