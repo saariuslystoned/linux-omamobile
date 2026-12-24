@@ -2,9 +2,9 @@
 /*
  * Google Pixel 11 series (kodiak, Tensor G6): minimal first-boot board file.
  *
- * Enough to reach an initramfs: CPUs, PSCI, GIC, timer, UART and ramoops.
- * Nothing here depends on the CPM firmware, which is disabled. Not booted on
- * hardware yet.
+ * Enough to reach an initramfs and stay there: CPUs, PSCI, GIC, timer, UART,
+ * ramoops and the watchdogs. Nothing here depends on the CPM firmware, which is
+ * disabled. Not booted on hardware yet.
  */
 
 /dts-v1/;
@@ -71,5 +71,17 @@
 };
 
 &lsios_uart3 {
+	status = "okay";
+};
+
+/*
+ * The bootloader may leave them running. Then somebody has to ping them, or
+ * the phone resets within seconds. If they are off, they stay off.
+ */
+&wdt0 {
+	status = "okay";
+};
+
+&wdt1 {
 	status = "okay";
 };

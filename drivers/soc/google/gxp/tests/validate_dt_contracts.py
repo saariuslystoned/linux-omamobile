@@ -155,6 +155,17 @@ EXPECTED_GIC_REGS = [(0x09228000, 0x10000), (0x092A8000, 0x200000)]
 BOOT_UART = "lsios_uart3"
 EXPECTED_UART_REGS = [(0x3BDD6000, 0x100)]
 
+# Watchdogs next to the CPUs: label -> (base, timeout in s, expiry action).
+WATCHDOG_SIZE = 0x1000
+WATCHDOG_CLOCK_HZ = 38400000
+EXPECTED_WATCHDOGS = {
+    "wdt0": (0x200C4000, 24, 0),
+    "wdt1": (0x200C5000, 30, 1),
+}
+
+# What a first-boot board file may enable: nothing that needs the CPM firmware.
+BOARD_DEVICES = {BOOT_UART, *EXPECTED_WATCHDOGS}
+
 # SGIA interrupt aggregators: label -> (type, base, parent, lines). With parent
 # None the summary interrupt is a GIC SPI, else it is a line of that aggregator.
 SGIA_SIZE = 0x20
@@ -762,6 +773,21 @@ def validate_boot_nodes(root: DtNode, labels: dict[str, DtNode]) -> None:
             )
 
 
+def validate_watchdogs(labels: dict[str, DtNode]) -> None:
+    """Validate the watchdogs and the clock they count."""
+    clock = get_label(labels, "gtc_osc")
+    expect_prop(clock, "compatible", ["fixed-clock"])
+    expect_prop(clock, "#clock-cells", [0])
+    expect_prop(clock, "clock-frequency", [WATCHDOG_CLOCK_HZ])
+    for label, (base, timeout, action) in EXPECTED_WATCHDOGS.items():
+        check_reg_windows(labels, label, [(base, WATCHDOG_SIZE)])
+        wdt = labels[label]
+        expect_prop(wdt, "compatible", ["google,mbu-wdt"])
+        expect_refs(wdt, "clocks", ["gtc_osc"])
+        expect_prop(wdt, "timeout-sec", [timeout])
+        expect_prop(wdt, "google,expiry-action", [action])
+
+
 def parse_line_refs(node: DtNode, prop: str) -> list[tuple[str, int]]:
     """Parse <&aggregator line>, ... into [(label, line), ...]."""
     out: list[tuple[str, int]] = []
@@ -1210,6 +1236,7 @@ def validate_mbu_dtsi(mbu_text: str) -> dict[str, object]:
             raise ValidationError(f"mbu.dtsi: {label} reg-names mismatch")
     validate_firmware_mailboxes(root, labels)
     validate_boot_nodes(root, labels)
+    validate_watchdogs(labels)
     cpm_pd_count = validate_cpm_power_domains(root, soc, labels)
     sgia_count = validate_sgia_wiring(soc, labels)
 
@@ -1235,11 +1262,14 @@ def validate_kodiak_board(board_text: str, mbu_info: dict[str, object]) -> None:
         raise ValidationError("mbu-kodiak.dts: must declare /dts-v1/; only")
     expect_prop(root, "compatible", ["google,mbu-kodiak", "google,mbu"])
 
-    # The boot UART is the only device with everything it needs described.
-    if set(refs) != {BOOT_UART} or refs[BOOT_UART].children:
-        raise ValidationError(f"mbu-kodiak.dts: may only change &{BOOT_UART}, got {sorted(refs)}")
-    if refs[BOOT_UART].props != {"status": '"okay"'}:
-        raise ValidationError(f"mbu-kodiak.dts: &{BOOT_UART} may only set status = \"okay\"")
+    # Only these devices have everything they need described.
+    if set(refs) != BOARD_DEVICES:
+        raise ValidationError(
+            f"mbu-kodiak.dts: must enable {sorted(BOARD_DEVICES)}, got {sorted(refs)}"
+        )
+    for label, ref in refs.items():
+        if ref.children or ref.props != {"status": '"okay"'}:
+            raise ValidationError(f"mbu-kodiak.dts: &{label} may only set status = \"okay\"")
 
     nodes = {c.full_name: c for c in root.children}
     expected_nodes = {
@@ -1619,7 +1649,12 @@ def check_kodiak_dtb(dtc_bin: str, kodiak_text: str, tmp_dir: Path) -> None:
         for node in (top.children or [top])
         if parse_string_list(node.props.get("status", '"okay"')) == ["okay"]
     }
-    if live != {"interrupt-controller@9228000", "serial@3bdd6000"}:
+    if live != {
+        "interrupt-controller@9228000",
+        "serial@3bdd6000",
+        "watchdog@200c4000",
+        "watchdog@200c5000",
+    }:
         raise ValidationError(f"mbu-kodiak.dtb: unexpected set of live devices {sorted(live)}")
 
 
@@ -1956,6 +1991,21 @@ def run_self_tests(
             "tpu-guest-mailbox-merged",
             mbu_text.replace("0x36514000 0x0 0x2000", "0x36514000 0x0 0x4000"),
         ),
+        (
+            "wdt-clock-drift",
+            mbu_text.replace("clock-frequency = <38400000>", "clock-frequency = <24576000>"),
+        ),
+        ("wdt-address-drift", mbu_text.replace("0x200c4000 0x0 0x1000", "0x200c4000 0x0 0x2000")),
+        (
+            "wdt-expiry-action-swapped",
+            mbu_text.replace("google,expiry-action = <1>", "google,expiry-action = <0>"),
+        ),
+        ("wdt-timeout-dropped", mbu_text.replace("timeout-sec = <24>;", "")),
+        ("wdt1-dropped", drop_dts_node(mbu_text, "wdt1")),
+        (
+            "wdt-live-in-soc",
+            re.sub(r'(\bwdt0: [^}]*)"disabled"', r'\1"okay"', mbu_text),
+        ),
     ]
     for label in NON_COHERENT_WALK_SMMUS:
         mbu_mutations.append(
@@ -2073,6 +2123,12 @@ def run_self_tests(
             '&tpu_smmu {\n\tstatus = "okay";\n};\n\n&lsios_uart3 {',
         ),
         ("board-uart-left-disabled", 'status = "okay"', 'status = "disabled"'),
+        ("board-watchdog-left-out", '&wdt1 {\n\tstatus = "okay";\n};\n', ""),
+        (
+            "board-changes-watchdog",
+            '&wdt0 {\n\tstatus = "okay";',
+            '&wdt0 {\n\ttimeout-sec = <1>;\n\tstatus = "okay";',
+        ),
         ("board-guesses-dram-size", "0x80000000 0x0 0x0>", "0x80000000 0x0 0x80000000>"),
         ("board-memory-dropped", "memory@80000000", "memory@90000000"),
         ("ramoops-overlaps-bootloader-log", "0x95200000 0x0 0x400000", "0x95200000 0x0 0x500000"),

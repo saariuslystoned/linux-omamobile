@@ -22,7 +22,7 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 
 ### Laguna -> Malibu delta (`arch/arm64/boot/dts/exynos/google/mbu.dtsi`)
 
-`mbu.dtsi` describes the CPUs, PSCI idle states, GICv3, timer and reserved-memory carveouts, which are live, and one UART that a board can enable. All other device nodes stay disabled until they have been tried on hardware. `mbu-kodiak.dts` is the first board file: see [Minimal first boot](#minimal-first-boot-mbu-kodiakdts).
+`mbu.dtsi` describes the CPUs, PSCI idle states, GICv3, timer and reserved-memory carveouts, which are live, and one UART and two watchdogs that a board can enable. All other device nodes stay disabled until they have been tried on hardware. `mbu-kodiak.dts` is the first board file: see [Minimal first boot](#minimal-first-boot-mbu-kodiakdts).
 
 | Block | Laguna | Malibu |
 | --- | --- | --- |
@@ -35,11 +35,12 @@ Upstream Linux kernel documentation remains untouched in [`README`](README) so r
 
 ### Minimal first boot (`mbu-kodiak.dts`)
 
-`mbu-kodiak.dtb` has only what a kernel needs to reach an initramfs: 7 CPUs, PSCI, GICv3, the arch timer, `serial0` and ramoops. Nothing in it depends on the CPM firmware. **It has not been booted on hardware.**
+`mbu-kodiak.dtb` has only what a kernel needs to reach an initramfs: 7 CPUs, PSCI, GICv3, the arch timer, `serial0`, ramoops and the watchdogs. Nothing in it depends on the CPM firmware. **It has not been booted on hardware.**
 
 - **Log:** ramoops at `0x95200000` is the main one (2 MiB console, 2 MiB pmsg). `malibu_path_c.config` builds pstore in for this. The bootloader leaves the UART console off, so the UART may turn out to be unclocked. If the boot stops before anything reaches ramoops, try without `earlycon`.
 - **DRAM:** `memory@80000000` is an empty placeholder. The bootloader fills it in and adds the other banks.
-- **Open questions:** whether the bootloader accepts this DTB, and whether it leaves a watchdog running. A watchdog would reset the phone, because the kernel has no driver for it.
+- **Watchdogs:** `wdt0` (24 s, the secure firmware saves the CPUs' call stacks) and `wdt1` (30 s, resets the SoC), with `drivers/watchdog/mbu_wdt.c`. If the bootloader leaves one running, the driver takes it over and the kernel pings it until userspace opens `/dev/watchdogN`. If not, it stays off, unlike with the stock driver. The log says `left running by the bootloader, taking over` or `not running` for each. If neither line is in the log, the boot stopped before the driver.
+- **Open question:** whether the bootloader accepts this DTB.
 
 ### SGIA interrupt aggregators (`drivers/irqchip/irq-google-sgia.c`)
 

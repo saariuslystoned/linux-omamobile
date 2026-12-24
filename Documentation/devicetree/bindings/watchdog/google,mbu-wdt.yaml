@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/watchdog/google,mbu-wdt.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor G6 Watchdog
+
+maintainers:
+  - saariuslystoned <159389674+saariuslystoned@users.noreply.github.com>
+
+description: |
+  Google Tensor G6 (Malibu) has two watchdogs next to its CPUs. They are the
+  same, but firmware reacts to them in different ways.
+
+allOf:
+  - $ref: watchdog.yaml#
+
+properties:
+  compatible:
+    const: google,mbu-wdt
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+    description: The clock that the watchdog counts.
+
+  google,expiry-action:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [0, 1]
+    description: |
+      Where the watchdog reports that it has expired.
+      0: to the CPUs. The secure firmware takes the interrupt and saves the
+         call stack of every CPU.
+      1: to the GDMC, a microcontroller that resets the SoC.
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - google,expiry-action
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    watchdog@200c4000 {
+        compatible = "google,mbu-wdt";
+        reg = <0x200c4000 0x1000>;
+        clocks = <&gtc_osc>;
+        timeout-sec = <24>;
+        google,expiry-action = <0>;
+    };
